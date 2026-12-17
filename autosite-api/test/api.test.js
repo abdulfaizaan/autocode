@@ -1,7 +1,7 @@
 import { test, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../server.js";
-import { writeStore } from "../store.js";
+import { readStore, writeStore } from "../store.js";
 
 const app = createApp();
 const base = "http://127.0.0.1:0";
@@ -138,4 +138,83 @@ test("SEO report lists issues and fix-all resolves them", async () => {
   const page = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/pages/${pageId}`, { headers })).json();
   assert.equal(page.seo.altTextMissing, false);
   server.close();
+});
+
+test("protected routes reject an invalid token", async () => {
+  const server = createApp().listen(0);
+  const port = server.address().port;
+  const res = await fetch(`http://127.0.0.1:${port}/api/dashboard/summary`, {
+    headers: { authorization: "Bearer wrong-token" },
+  });
+  assert.equal(res.status, 401);
+  assert.deepEqual(await res.json(), {
+    error: { code: "INVALID_TOKEN", message: "Invalid bearer token" },
+  });
+  server.close();
+});
+
+test("valid token cannot read or mutate another workspace", async () => {
+  const store = emptyStore();
+  store.workspaces.push({ id: "ws_2", name: "Other Studio" });
+  store.sites.push({ id: "site_ws2", name: "Other site", description: "secret", status: "Draft", published: false, pages: [], workspaceId: "ws_2" });
+  store.pages.push({ id: "page_ws2", siteId: "site_ws2", title: "Secret page", sections: [], seo: { altTextMissing: true }, workspaceId: "ws_2" });
+  store.pageVersions.push({ id: "version_ws2", pageId: "page_ws2", version: 1, content: { title: "Secret original" }, createdAt: new Date().toISOString(), workspaceId: "ws_2" });
+  store.seoReports.push({ id: "seo_ws2", siteId: "site_ws2", score: 0, issues: [], createdAt: new Date().toISOString(), workspaceId: "ws_2" });
+  writeStore(store);
+
+  const server = createApp().listen(0);
+  const port = server.address().port;
+  const origin = `http://127.0.0.1:${port}`;
+  const headers = { "content-type": "application/json", authorization: "Bearer demo-token-workspace-1" };
+
+  const read = await fetch(`${origin}/sites/site_ws2/pages/page_ws2`, { headers });
+  assert.equal(read.status, 404);
+  const write = await fetch(`${origin}/sites/site_ws2/pages/page_ws2`, {
+    method: "PUT", headers, body: JSON.stringify({ title: "Hacked" }),
+  });
+  assert.equal(write.status, 404);
+  const versions = await fetch(`${origin}/pages/page_ws2/versions`, { headers });
+  assert.equal(versions.status, 404);
+  const restore = await fetch(`${origin}/sites/site_ws2/pages/page_ws2/restore/1`, { method: "POST", headers });
+  assert.equal(restore.status, 404);
+  const publish = await fetch(`${origin}/sites/site_ws2/publish`, { method: "POST", headers });
+  assert.equal(publish.status, 404);
+  const report = await fetch(`${origin}/sites/site_ws2/seo/report`, { headers });
+  assert.equal(report.status, 404);
+  const fix = await fetch(`${origin}/sites/site_ws2/seo/fix-all`, { method: "POST", headers });
+  assert.equal(fix.status, 404);
+
+  const sites = await (await fetch(`${origin}/api/sites`, { headers })).json();
+  assert.deepEqual(sites, []);
+  const summary = await (await fetch(`${origin}/api/dashboard/summary`, { headers })).json();
+  assert.equal(summary.websites, 0);
+  assert.deepEqual(summary.events, []);
+
+  const after = readStore();
+  assert.equal(after.sites[0].published, false);
+  assert.equal(after.pages[0].title, "Secret page");
+  assert.equal(after.seoReports.length, 1);
+  server.close();
+});
+
+test("SEO report reads keep one report per site and dashboard score current", async (t) => {
+  const server = createApp().listen(0);
+  t.after(() => server.close());
+  const port = server.address().port;
+  const origin = `http://127.0.0.1:${port}`;
+  const { headers, siteId } = await createDoneSite(port);
+
+  const reportPath = `${origin}/sites/${siteId}/seo/report`;
+  const first = await (await fetch(reportPath, { headers })).json();
+  const second = await (await fetch(reportPath, { headers })).json();
+  assert.equal(first.siteId, siteId);
+  assert.equal(second.siteId, siteId);
+  assert.equal(readStore().seoReports.length, 1);
+
+  const fixed = await (await fetch(`${origin}/sites/${siteId}/seo/fix-all`, { method: "POST", headers })).json();
+  assert.equal(fixed.score, 100);
+  assert.equal(readStore().seoReports.length, 1);
+
+  const summary = await (await fetch(`${origin}/api/dashboard/summary`, { headers })).json();
+  assert.equal(summary.seoScore, 100);
 });

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 
 const checks = [
   "npm test --prefix autosite-api",
+  "npm test --prefix autowebsite-frontend",
   "npm run lint --prefix autowebsite-frontend",
   "npm run build --prefix autowebsite-frontend",
 ];

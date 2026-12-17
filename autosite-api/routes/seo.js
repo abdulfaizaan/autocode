@@ -22,15 +22,18 @@ function makeReport(store, req) {
   const site = workspaceSite(store, req);
   const pages = store.pages.filter((page) => page.siteId === site.id && page.workspaceId === req.workspaceId);
   const issues = pages.flatMap(pageIssues);
+  const index = store.seoReports.findIndex((item) => item.siteId === site.id && item.workspaceId === req.workspaceId);
   const report = {
-    id: `seo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: store.seoReports[index]?.id || `seo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     workspaceId: req.workspaceId,
     siteId: site.id,
     score: Math.max(0, 100 - issues.length * 20),
     issues,
     createdAt: new Date().toISOString(),
   };
-  store.seoReports.push(report);
+  // ponytail: one latest report per site; upgrading to a report history needs a dashboard that reads only the latest.
+  if (index >= 0) store.seoReports[index] = report;
+  else store.seoReports.push(report);
   return report;
 }
 

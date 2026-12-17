@@ -15,6 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { api } from "../lib/api";
+import { editorStateFromPage, savedPageFromPage } from "../lib/editorPage";
 
 function Editor({ siteId, pageId }) {
   const [title, setTitle] = useState("Build Something Amazing");
@@ -30,27 +31,29 @@ function Editor({ siteId, pageId }) {
 
   const [device, setDevice] = useState("desktop");
 
-  const [sections, setSections] = useState([
-    "Hero Section",
-    "About Section",
-    "Services Section",
-    "Contact Section",
-  ]);
+  const [sections, setSections] = useState(editorStateFromPage(null).sections);
+  const [sourcePage, setSourcePage] = useState(null);
   const [versions, setVersions] = useState([]);
   const [status, setStatus] = useState("");
+
+  function applyPage(page) {
+    setSourcePage(page);
+    const state = editorStateFromPage(page);
+    setTitle(state.title);
+    setSubtitle(state.subtitle);
+    setButtonText(state.buttonText);
+    setThemeColor(state.themeColor);
+    setSections(state.sections);
+    return api.getVersions(page.id).then(setVersions);
+  }
 
   useEffect(() => {
     if (!siteId) return;
     api.getSitePages(siteId)
       .then((pages) => {
         const page = pages.find((item) => item.id === pageId) || pages[0];
-        if (!page) return;
-        setTitle(page.title);
-        setSubtitle(page.sections?.find((section) => section.type === "hero")?.body || "");
-        setButtonText(page.sections?.find((section) => section.type === "hero")?.cta || "Get Started");
-        setThemeColor(page.themeColor || "#7658ed");
-        setSections(page.sections?.map((section) => `${section.type.replace(/^./, (c) => c.toUpperCase())} Section`) || []);
-        return api.getVersions(page.id).then(setVersions);
+        if (page) return applyPage(page);
+        return undefined;
       })
       .catch((error) => setStatus(error.message || "Could not load page"));
   }, [siteId, pageId]);
@@ -60,7 +63,7 @@ function Editor({ siteId, pageId }) {
   const addSection = () => {
     setSections([
       ...sections,
-      `New Section ${sections.length + 1}`,
+      { type: "custom", title: `New Section ${sections.length + 1}`, body: "" },
     ]);
   };
 
@@ -76,15 +79,10 @@ function Editor({ siteId, pageId }) {
       return;
     }
     try {
-      await api.savePage(siteId, currentPageId, {
-        title,
-        sections: [
-          { type: "hero", title, body: subtitle, cta: buttonText },
-          ...sections.filter((name) => name !== "Hero Section").map((name) => ({ type: name.split(" ")[0].toLowerCase(), title: name, body: "Customize this section for your website." })),
-        ],
-        themeColor,
-        seo: { title: `${title} | Autosite`, description: subtitle, keywords: title.split(/\s+/).slice(0, 5).join(", "), altTextMissing: true },
-      });
+      const saved = await api.savePage(siteId, currentPageId, savedPageFromPage(sourcePage, {
+        title, subtitle, buttonText, themeColor, sections,
+      }));
+      setSourcePage(saved);
       setStatus("Changes saved");
       const nextVersions = await api.getVersions(currentPageId);
       setVersions(nextVersions);
@@ -106,7 +104,7 @@ function Editor({ siteId, pageId }) {
   async function restore(version) {
     try {
       const page = await api.restoreVersion(siteId, currentPageId, version);
-      setTitle(page.title);
+      await applyPage(page);
       setStatus(`Restored version ${version}`);
     } catch (error) {
       setStatus(error.message || "Restore failed");
@@ -271,7 +269,7 @@ function Editor({ siteId, pageId }) {
 
                   <span>
                     <Layout size={16} />
-                    {section}
+                    {section.title}
                   </span>
 
                   <button
@@ -353,7 +351,7 @@ function Editor({ siteId, pageId }) {
 
               {/* HERO SECTION */}
 
-              {sections.includes("Hero Section") && (
+              {sections.some((section) => section.type === "hero") && (
 
                 <section
                   className="preview-hero"
@@ -385,7 +383,7 @@ function Editor({ siteId, pageId }) {
               {/* OTHER SECTIONS */}
 
               {sections
-                .filter((section) => section !== "Hero Section")
+                .filter((section) => section.type !== "hero")
                 .map((section, index) => (
 
                   <section
@@ -393,11 +391,9 @@ function Editor({ siteId, pageId }) {
                     key={index}
                   >
 
-                    <h2>{section}</h2>
+                    <h2>{section.title}</h2>
 
-                    <p>
-                      Customize this section for your website.
-                    </p>
+                    <p>{section.body || "Customize this section for your website."}</p>
 
                   </section>
 
