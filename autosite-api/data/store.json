@@ -1,10 +1,238 @@
 {
-  "workspaces": [{ "id": "ws_1", "name": "Demo Studio" }],
-  "users": [{ "id": "u_1", "email": "owner@autosite.test", "workspaceId": "ws_1" }],
-  "sites": [],
-  "pages": [],
+  "workspaces": [
+    {
+      "id": "ws_1",
+      "name": "Demo Studio"
+    }
+  ],
+  "users": [
+    {
+      "id": "u_1",
+      "email": "owner@autosite.test",
+      "workspaceId": "ws_1"
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_1797500483397",
+      "name": "A modern bakery in Lahore",
+      "description": "A modern bakery in Lahore",
+      "status": "draft",
+      "themeColor": "#7658ed",
+      "published": false,
+      "pages": [
+        {
+          "id": "page_1797500483397_0",
+          "slug": "home",
+          "title": "A modern bakery in Lahore",
+          "sections": [
+            {
+              "type": "hero",
+              "title": "A modern bakery in Lahore",
+              "body": "A modern bakery in Lahore",
+              "cta": "Get Started"
+            },
+            {
+              "type": "about",
+              "title": "About",
+              "body": "We help customers with A modern bakery in Lahore."
+            },
+            {
+              "type": "contact",
+              "title": "Contact",
+              "body": "Tell us how we can help."
+            }
+          ],
+          "seo": {
+            "title": "A modern bakery in Lahore | Autosite",
+            "description": "A modern bakery in Lahore",
+            "keywords": "A, modern, bakery, in, Lahore",
+            "altTextMissing": true
+          },
+          "workspaceId": "ws_1"
+        },
+        {
+          "id": "page_1797500483397_1",
+          "slug": "about",
+          "title": "About",
+          "sections": [
+            {
+              "type": "hero",
+              "title": "A modern bakery in Lahore",
+              "body": "A modern bakery in Lahore",
+              "cta": "Get Started"
+            },
+            {
+              "type": "about",
+              "title": "About",
+              "body": "We help customers with A modern bakery in Lahore."
+            },
+            {
+              "type": "contact",
+              "title": "Contact",
+              "body": "Tell us how we can help."
+            }
+          ],
+          "seo": {
+            "title": "A modern bakery in Lahore | Autosite",
+            "description": "A modern bakery in Lahore",
+            "keywords": "A, modern, bakery, in, Lahore",
+            "altTextMissing": true
+          },
+          "workspaceId": "ws_1"
+        },
+        {
+          "id": "page_1797500483397_2",
+          "slug": "contact",
+          "title": "Contact",
+          "sections": [
+            {
+              "type": "hero",
+              "title": "A modern bakery in Lahore",
+              "body": "A modern bakery in Lahore",
+              "cta": "Get Started"
+            },
+            {
+              "type": "about",
+              "title": "About",
+              "body": "We help customers with A modern bakery in Lahore."
+            },
+            {
+              "type": "contact",
+              "title": "Contact",
+              "body": "Tell us how we can help."
+            }
+          ],
+          "seo": {
+            "title": "A modern bakery in Lahore | Autosite",
+            "description": "A modern bakery in Lahore",
+            "keywords": "A, modern, bakery, in, Lahore",
+            "altTextMissing": true
+          },
+          "workspaceId": "ws_1"
+        }
+      ],
+      "workspaceId": "ws_1"
+    }
+  ],
+  "pages": [
+    {
+      "id": "page_1797500483397_0",
+      "slug": "home",
+      "title": "A modern bakery in Lahore",
+      "sections": [
+        {
+          "type": "hero",
+          "title": "A modern bakery in Lahore",
+          "body": "A modern bakery in Lahore",
+          "cta": "Get Started"
+        },
+        {
+          "type": "about",
+          "title": "About",
+          "body": "We help customers with A modern bakery in Lahore."
+        },
+        {
+          "type": "contact",
+          "title": "Contact",
+          "body": "Tell us how we can help."
+        }
+      ],
+      "seo": {
+        "title": "A modern bakery in Lahore | Autosite",
+        "description": "A modern bakery in Lahore",
+        "keywords": "A, modern, bakery, in, Lahore",
+        "altTextMissing": true
+      },
+      "workspaceId": "ws_1"
+    },
+    {
+      "id": "page_1797500483397_1",
+      "slug": "about",
+      "title": "About",
+      "sections": [
+        {
+          "type": "hero",
+          "title": "A modern bakery in Lahore",
+          "body": "A modern bakery in Lahore",
+          "cta": "Get Started"
+        },
+        {
+          "type": "about",
+          "title": "About",
+          "body": "We help customers with A modern bakery in Lahore."
+        },
+        {
+          "type": "contact",
+          "title": "Contact",
+          "body": "Tell us how we can help."
+        }
+      ],
+      "seo": {
+        "title": "A modern bakery in Lahore | Autosite",
+        "description": "A modern bakery in Lahore",
+        "keywords": "A, modern, bakery, in, Lahore",
+        "altTextMissing": true
+      },
+      "workspaceId": "ws_1"
+    },
+    {
+      "id": "page_1797500483397_2",
+      "slug": "contact",
+      "title": "Contact",
+      "sections": [
+        {
+          "type": "hero",
+          "title": "A modern bakery in Lahore",
+          "body": "A modern bakery in Lahore",
+          "cta": "Get Started"
+        },
+        {
+          "type": "about",
+          "title": "About",
+          "body": "We help customers with A modern bakery in Lahore."
+        },
+        {
+          "type": "contact",
+          "title": "Contact",
+          "body": "Tell us how we can help."
+        }
+      ],
+      "seo": {
+        "title": "A modern bakery in Lahore | Autosite",
+        "description": "A modern bakery in Lahore",
+        "keywords": "A, modern, bakery, in, Lahore",
+        "altTextMissing": true
+      },
+      "workspaceId": "ws_1"
+    }
+  ],
   "pageVersions": [],
-  "generationJobs": [],
+  "generationJobs": [
+    {
+      "id": "job_1797500483242_vd3s02",
+      "workspaceId": "ws_1",
+      "status": "done",
+      "step": 9,
+      "totalSteps": 9,
+      "prompt": "A modern bakery in Lahore",
+      "pages": [
+        "home",
+        "about",
+        "contact"
+      ],
+      "addOns": [],
+      "siteId": "site_1797500483397",
+      "pageId": "page_1797500483397_0"
+    }
+  ],
   "seoReports": [],
-  "events": []
+  "events": [
+    {
+      "id": "event_1797500483398",
+      "type": "site.generated",
+      "workspaceId": "ws_1",
+      "siteId": "site_1797500483397"
+    }
+  ]
 }

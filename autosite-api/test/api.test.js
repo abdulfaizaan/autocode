@@ -30,3 +30,29 @@ test("login returns workspace token", async () => {
   assert.equal(body.workspace.id, "ws_1");
   server.close();
 });
+
+test("generation job advances nine steps and creates a site", async () => {
+  const server = createApp().listen(0);
+  const port = server.address().port;
+  const headers = { "content-type": "application/json", authorization: "Bearer demo-token-workspace-1" };
+
+  const created = await fetch(`http://127.0.0.1:${port}/generation-jobs`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ prompt: "A modern bakery in Lahore", pages: ["home", "about", "contact"], addOns: [] }),
+  });
+  const job = await created.json();
+  assert.equal(created.status, 201);
+  assert.equal(job.totalSteps, 9);
+
+  let latest = job;
+  while (latest.status !== "done") {
+    const polled = await fetch(`http://127.0.0.1:${port}/generation-jobs/${job.id}`, { headers });
+    latest = await polled.json();
+  }
+
+  assert.equal(latest.step, 9);
+  assert.equal(latest.status, "done");
+  assert.ok(latest.siteId);
+  server.close();
+});
