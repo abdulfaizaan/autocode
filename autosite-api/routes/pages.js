@@ -29,6 +29,12 @@ function addVersion(store, page) {
   });
 }
 
+pagesRouter.get("/:siteId/pages", (req, res) => {
+  const store = readStore();
+  if (!findSite(store, req)) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
+  res.json(store.pages.filter((page) => page.siteId === req.params.siteId && page.workspaceId === req.workspaceId));
+});
+
 pagesRouter.get("/:siteId/pages/:pageId", (req, res) => {
   const store = readStore();
   const site = findSite(store, req);
