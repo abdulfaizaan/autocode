@@ -1,0 +1,10 @@
+{
+  "workspaces": [{ "id": "ws_1", "name": "Demo Studio" }],
+  "users": [{ "id": "u_1", "email": "owner@autosite.test", "workspaceId": "ws_1" }],
+  "sites": [],
+  "pages": [],
+  "pageVersions": [],
+  "generationJobs": [],
+  "seoReports": [],
+  "events": []
+}
