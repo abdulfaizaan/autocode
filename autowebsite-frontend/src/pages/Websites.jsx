@@ -4,7 +4,6 @@ import {
   Plus,
   Search,
   Globe,
-  ExternalLink,
   Pencil,
   Trash2,
   Monitor,

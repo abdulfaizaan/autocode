@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   LayoutDashboard,
@@ -26,6 +26,8 @@ import Editor from "./pages/Editor";
 import Workflows from "./pages/Workflows";
 import SEO from "./pages/SEO";
 import Leads from "./pages/Leads";
+import Generate from "./pages/Generate";
+import { api } from "./lib/api";
 
 import "./App.css";
 
@@ -33,6 +35,10 @@ function App() {
   const [active, setActive] = useState("Studio");
   const [prompt, setPrompt] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [jobId, setJobId] = useState(null);
+  const [selectedSiteId, setSelectedSiteId] = useState(null);
+  const [selectedPageId, setSelectedPageId] = useState(null);
+  const [apiOffline, setApiOffline] = useState(false);
 
   const [websites, setWebsites] = useState([
     {
@@ -51,6 +57,7 @@ function App() {
 
   const navigation = [
     { name: "Studio", icon: LayoutDashboard },
+    { name: "Generate", icon: Sparkles },
     { name: "Websites", icon: Globe },
     { name: "Editor", icon: Layers },
     { name: "Workflows", icon: Workflow },
@@ -60,53 +67,45 @@ function App() {
 
   // DASHBOARD STATISTICS
 
-  const stats = [
-    {
-      title: "Total Websites",
-      value: websites.length.toString().padStart(2, "0"),
-      icon: Globe,
-    },
-    {
-      title: "Total Leads",
-      value: "128",
-      icon: Users,
-    },
-    {
-      title: "SEO Score",
-      value: "92%",
-      icon: Search,
-    },
-    {
-      title: "Active Workflows",
-      value: "08",
-      icon: Workflow,
-    },
-  ];
+  const [stats, setStats] = useState([
+    { title: "Total Websites", value: "02", icon: Globe },
+    { title: "Total Leads", value: "128", icon: Users },
+    { title: "SEO Score", value: "92%", icon: Search },
+    { title: "Active Workflows", value: "08", icon: Workflow },
+  ]);
+
+  useEffect(() => {
+    Promise.all([api.summary(), api.sites()])
+      .then(([summary, sites]) => {
+        setApiOffline(false);
+        if (sites.length) setWebsites(sites);
+        setStats((previous) => previous.map((stat) => {
+          if (stat.title === "Total Websites") return { ...stat, value: String(summary.websites).padStart(2, "0") };
+          if (stat.title === "Total Leads") return { ...stat, value: String(summary.leads).padStart(2, "0") };
+          if (stat.title === "SEO Score") return { ...stat, value: `${summary.seoScore}%` };
+          return stat;
+        }));
+      })
+      .catch(() => setApiOffline(true));
+  }, []);
 
   // AI WEBSITE GENERATOR
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (!prompt.trim()) {
       alert("Please describe your website idea first.");
       return;
     }
-
-    const newWebsite = {
-      name:
-        prompt.length > 22
-          ? prompt.slice(0, 22) + "..."
-          : prompt,
-      type: "AI Generated Website",
-      status: "Draft",
-    };
-
-    setWebsites((previous) => [
-      ...previous,
-      newWebsite,
-    ]);
-
-    setPrompt("");
-    setActive("Websites");
+    try {
+      const job = await api.createJob({ prompt, pages: ["home", "about", "contact"], addOns: [] });
+      setJobId(job.id);
+      setSelectedSiteId(null);
+      setSelectedPageId(null);
+      setPrompt("");
+      setActive("Generate");
+    } catch (error) {
+      alert(error.message || "Generation could not start");
+    }
   };
 
   // STUDIO DASHBOARD
@@ -188,6 +187,8 @@ function App() {
       </section>
 
       {/* STATISTICS */}
+
+      {apiOffline && <p className="meta-counter">API offline — showing local demo data.</p>}
 
       <section className="stats-grid">
         {stats.map((stat) => {
@@ -305,10 +306,25 @@ function App() {
 
   // PAGE ROUTING
 
+  const openGenerated = (job) => {
+    setSelectedSiteId(job.siteId);
+    setSelectedPageId(job.pageId);
+    setActive("Editor");
+  };
+
   const renderPage = () => {
     switch (active) {
       case "Studio":
         return renderStudio();
+
+      case "Generate":
+        return (
+          <Generate
+            jobId={jobId}
+            onOpenEditor={openGenerated}
+            onViewSite={openGenerated}
+          />
+        );
 
       case "Websites":
         return (
@@ -319,13 +335,18 @@ function App() {
         );
 
       case "Editor":
-        return <Editor />;
+        return (
+          <Editor
+            siteId={selectedSiteId}
+            pageId={selectedPageId}
+          />
+        );
 
       case "Workflows":
         return <Workflows />;
 
       case "SEO":
-        return <SEO />;
+        return <SEO siteId={selectedSiteId} />;
 
       case "Leads":
         return <Leads />;

@@ -1,11 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Monitor,
   Smartphone,
-  Type,
   Palette,
-  Image,
   Layout,
   Plus,
   Trash2,
@@ -13,9 +11,12 @@ import {
   Eye,
   Globe,
   Sparkles,
+  RotateCcw,
+  Upload,
 } from "lucide-react";
+import { api } from "../lib/api";
 
-function Editor() {
+function Editor({ siteId, pageId }) {
   const [title, setTitle] = useState("Build Something Amazing");
   const [subtitle, setSubtitle] = useState(
     "Create beautiful websites with the power of AI."
@@ -35,6 +36,26 @@ function Editor() {
     "Services Section",
     "Contact Section",
   ]);
+  const [versions, setVersions] = useState([]);
+  const [status, setStatus] = useState("");
+
+  useEffect(() => {
+    if (!siteId) return;
+    api.getSitePages(siteId)
+      .then((pages) => {
+        const page = pages.find((item) => item.id === pageId) || pages[0];
+        if (!page) return;
+        setTitle(page.title);
+        setSubtitle(page.sections?.find((section) => section.type === "hero")?.body || "");
+        setButtonText(page.sections?.find((section) => section.type === "hero")?.cta || "Get Started");
+        setThemeColor(page.themeColor || "#7658ed");
+        setSections(page.sections?.map((section) => `${section.type.replace(/^./, (c) => c.toUpperCase())} Section`) || []);
+        return api.getVersions(page.id).then(setVersions);
+      })
+      .catch((error) => setStatus(error.message || "Could not load page"));
+  }, [siteId, pageId]);
+
+  const currentPageId = pageId;
 
   const addSection = () => {
     setSections([
@@ -49,20 +70,48 @@ function Editor() {
     );
   };
 
-  const saveChanges = () => {
-    localStorage.setItem(
-      "autosite_editor",
-      JSON.stringify({
+  async function saveChanges() {
+    if (!siteId || !currentPageId) {
+      setStatus("Generate a site first");
+      return;
+    }
+    try {
+      await api.savePage(siteId, currentPageId, {
         title,
-        subtitle,
-        buttonText,
+        sections: [
+          { type: "hero", title, body: subtitle, cta: buttonText },
+          ...sections.filter((name) => name !== "Hero Section").map((name) => ({ type: name.split(" ")[0].toLowerCase(), title: name, body: "Customize this section for your website." })),
+        ],
         themeColor,
-        sections,
-      })
-    );
+        seo: { title: `${title} | Autosite`, description: subtitle, keywords: title.split(/\s+/).slice(0, 5).join(", "), altTextMissing: true },
+      });
+      setStatus("Changes saved");
+      const nextVersions = await api.getVersions(currentPageId);
+      setVersions(nextVersions);
+    } catch (error) {
+      setStatus(error.message || "Save failed");
+    }
+  }
 
-    alert("Your changes have been saved!");
-  };
+  async function publishSite() {
+    if (!siteId) return setStatus("Generate a site first");
+    try {
+      await api.publish(siteId);
+      setStatus("Site published");
+    } catch (error) {
+      setStatus(error.message || "Publish failed");
+    }
+  }
+
+  async function restore(version) {
+    try {
+      const page = await api.restoreVersion(siteId, currentPageId, version);
+      setTitle(page.title);
+      setStatus(`Restored version ${version}`);
+    } catch (error) {
+      setStatus(error.message || "Restore failed");
+    }
+  }
 
   return (
     <div className="editor-page">
@@ -93,6 +142,14 @@ function Editor() {
           </button>
 
           <button
+            className="preview-btn"
+            onClick={publishSite}
+          >
+            <Upload size={17} />
+            Publish
+          </button>
+
+          <button
             className="save-btn"
             onClick={saveChanges}
           >
@@ -105,6 +162,20 @@ function Editor() {
       </div>
 
       {/* EDITOR WORKSPACE */}
+
+      {status && <p className="meta-counter">{status}</p>}
+
+      {versions.length > 0 && (
+        <div className="seo-audit-grid">
+          {versions.map((version) => (
+            <div className="seo-audit-item" key={version.id}>
+              <RotateCcw size={17} />
+              <span>Version {version.version}</span>
+              <button className="explore-btn" onClick={() => restore(version.version)}>Restore</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="editor-workspace">
 
