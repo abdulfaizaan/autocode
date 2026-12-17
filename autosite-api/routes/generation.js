@@ -38,7 +38,7 @@ generationRouter.get("/:id", (req, res) => {
     if (job.step >= job.totalSteps) {
       const site = buildGeneratedSite(job.prompt, job.pages);
       site.workspaceId = job.workspaceId;
-      site.pages.forEach((page) => { page.workspaceId = job.workspaceId; });
+      site.pages.forEach((page) => { page.workspaceId = job.workspaceId; page.siteId = site.id; });
       store.sites.push(site);
       store.pages.push(...site.pages);
       store.events.push({ id: `event_${Date.now()}`, type: "site.generated", workspaceId: job.workspaceId, siteId: site.id });

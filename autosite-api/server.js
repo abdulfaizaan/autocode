@@ -4,6 +4,8 @@ import { pathToFileURL } from "node:url";
 import { authRouter } from "./routes/auth.js";
 import { requireAuth } from "./middleware/auth.js";
 import { generationRouter } from "./routes/generation.js";
+import { pagesRouter, pageVersionsRouter, publishedRouter } from "./routes/pages.js";
+import { dashboardRouter, sitesRouter } from "./routes/dashboard.js";
 
 export function createApp() {
   const app = express();
@@ -11,9 +13,11 @@ export function createApp() {
   app.use(express.json());
   app.use("/auth", authRouter);
   app.use("/generation-jobs", requireAuth, generationRouter);
-  app.get("/api/dashboard/summary", requireAuth, (req, res) => {
-    res.json({ websites: 0, leads: 0, whatsapp: 0, chatbot: 0, seoScore: 0, blog: 0, uptime: 99.9, events: [] });
-  });
+  app.use("/api/dashboard", requireAuth, dashboardRouter);
+  app.use("/api/sites", requireAuth, sitesRouter);
+  app.use("/sites", requireAuth, pagesRouter);
+  app.use("/pages", requireAuth, pageVersionsRouter);
+  app.use("/published", requireAuth, publishedRouter);
   return app;
 }
 
