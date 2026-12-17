@@ -122,3 +122,20 @@ test("publish creates static HTML", async () => {
   assert.match(html, /Bakery site/);
   server.close();
 });
+
+test("SEO report lists issues and fix-all resolves them", async () => {
+  const server = createApp().listen(0);
+  const port = server.address().port;
+  const { headers, siteId, pageId } = await createDoneSite(port);
+
+  const before = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/seo/report`, { headers })).json();
+  assert.ok(before.issues.some((issue) => issue.key === "altTextMissing"));
+
+  const fixed = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/seo/fix-all`, { method: "POST", headers })).json();
+  assert.equal(fixed.score, 100);
+  assert.equal(fixed.issues.length, 0);
+
+  const page = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/pages/${pageId}`, { headers })).json();
+  assert.equal(page.seo.altTextMissing, false);
+  server.close();
+});
