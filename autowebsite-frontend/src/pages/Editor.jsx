@@ -35,9 +35,11 @@ function Editor({ siteId, pageId }) {
   const [sourcePage, setSourcePage] = useState(null);
   const [versions, setVersions] = useState([]);
   const [status, setStatus] = useState("");
+  const [currentPageId, setCurrentPageId] = useState(pageId || null);
 
   function applyPage(page) {
     setSourcePage(page);
+    setCurrentPageId(page.id);
     const state = editorStateFromPage(page);
     setTitle(state.title);
     setSubtitle(state.subtitle);
@@ -57,8 +59,6 @@ function Editor({ siteId, pageId }) {
       })
       .catch((error) => setStatus(error.message || "Could not load page"));
   }, [siteId, pageId]);
-
-  const currentPageId = pageId;
 
   const addSection = () => {
     setSections([

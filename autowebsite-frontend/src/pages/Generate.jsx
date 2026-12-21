@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, ExternalLink, LoaderCircle, Sparkles } from "lucide-react";
 import { api } from "../lib/api";
 
@@ -14,9 +14,11 @@ const STEPS = [
   "Publishing draft",
 ];
 
-function Generate({ jobId, onOpenEditor, onViewSite }) {
+function Generate({ jobId, onOpenEditor, onViewSite, onDone }) {
   const [job, setJob] = useState({ step: 0, totalSteps: 9, status: "running" });
   const [error, setError] = useState("");
+  const onDoneRef = useRef(onDone);
+  useEffect(() => { onDoneRef.current = onDone; }, [onDone]);
 
   useEffect(() => {
     if (!jobId) return undefined;
@@ -25,7 +27,8 @@ function Generate({ jobId, onOpenEditor, onViewSite }) {
       try {
         const next = await api.getJob(jobId);
         if (!cancelled) setJob(next);
-        if (!cancelled && next.status !== "done") setTimeout(poll, 400);
+        if (next.status === "done") { onDoneRef.current?.(next); return; }
+        if (!cancelled) setTimeout(poll, 400);
       } catch (requestError) {
         if (!cancelled) setError(requestError.message || "Generation failed");
       }
@@ -39,14 +42,14 @@ function Generate({ jobId, onOpenEditor, onViewSite }) {
       <section className="generator">
         <div className="generator-content">
           <span className="eyebrow"><Sparkles size={16} /> AI WEBSITE GENERATOR</span>
-          <h2>Building your site</h2>
-          <h2 className="gradient-text">One step at a time.</h2>
-          <p>Autosite is turning your description into pages, content, design and SEO.</p>
+          <h2>{jobId ? "Building your site" : "Generate a website"}</h2>
+          <h2 className="gradient-text">{jobId ? "One step at a time." : "From the Studio prompt."}</h2>
+          <p>{jobId ? "Autosite is turning your description into pages, content, design and SEO." : "Go to Studio, describe your site, and click Generate to start a real generation job."}</p>
           {error && <p className="meta-counter">{error}</p>}
         </div>
       </section>
 
-      <section className="seo-audit-section">
+      {jobId && <section className="seo-audit-section">
         <div className="seo-section-title">
           <div>
             <h2>Generation progress</h2>
@@ -67,7 +70,7 @@ function Generate({ jobId, onOpenEditor, onViewSite }) {
             );
           })}
         </div>
-      </section>
+      </section>}
 
       {job.status === "done" && (
         <section className="editor-header-actions">

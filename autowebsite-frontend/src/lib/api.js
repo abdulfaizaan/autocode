@@ -2,12 +2,14 @@ const TOKEN_KEY = "autosite_token";
 const DEMO_CREDENTIALS = { email: "owner@autosite.test", password: "demo" };
 
 let token = typeof localStorage === "undefined" ? null : localStorage.getItem(TOKEN_KEY);
+let loginPromise;
 
 function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 async function request(path, options = {}) {
+  if (!token && path !== "/auth/login") await login();
   const response = await fetch(path, {
     ...options,
     headers: { ...authHeaders(), ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) },
@@ -22,13 +24,16 @@ async function request(path, options = {}) {
 }
 
 async function login(credentials = DEMO_CREDENTIALS) {
-  const result = await request("/auth/login", { method: "POST", body: JSON.stringify(credentials) });
-  token = result.token;
-  if (typeof localStorage !== "undefined") localStorage.setItem(TOKEN_KEY, token);
-  return result;
+  if (!loginPromise) {
+    loginPromise = (async () => {
+      const result = await request("/auth/login", { method: "POST", body: JSON.stringify(credentials) });
+      token = result.token;
+      if (typeof localStorage !== "undefined") localStorage.setItem(TOKEN_KEY, token);
+      return result;
+    })().finally(() => { loginPromise = undefined; });
+  }
+  return loginPromise;
 }
-
-if (!token) login().catch(() => {});
 
 export const api = {
   login,

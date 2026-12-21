@@ -74,11 +74,14 @@ function App() {
     { title: "Active Workflows", value: "08", icon: Workflow },
   ]);
 
-  useEffect(() => {
+  const loadDashboard = () => {
     Promise.all([api.summary(), api.sites()])
       .then(([summary, sites]) => {
         setApiOffline(false);
-        if (sites.length) setWebsites(sites);
+        if (sites.length) {
+          setWebsites(sites);
+          setSelectedSiteId((current) => current || sites[0].id);
+        }
         setStats((previous) => previous.map((stat) => {
           if (stat.title === "Total Websites") return { ...stat, value: String(summary.websites).padStart(2, "0") };
           if (stat.title === "Total Leads") return { ...stat, value: String(summary.leads).padStart(2, "0") };
@@ -87,6 +90,10 @@ function App() {
         }));
       })
       .catch(() => setApiOffline(true));
+  };
+
+  useEffect(() => {
+    loadDashboard();
   }, []);
 
   // AI WEBSITE GENERATOR
@@ -310,6 +317,11 @@ function App() {
     setSelectedSiteId(job.siteId);
     setSelectedPageId(job.pageId);
     setActive("Editor");
+    loadDashboard();
+  };
+
+  const viewGeneratedSite = (job) => {
+    if (job?.siteId) window.open(`/published/${job.siteId}`, "_blank", "noopener");
   };
 
   const renderPage = () => {
@@ -322,7 +334,8 @@ function App() {
           <Generate
             jobId={jobId}
             onOpenEditor={openGenerated}
-            onViewSite={openGenerated}
+            onViewSite={viewGeneratedSite}
+            onDone={loadDashboard}
           />
         );
 

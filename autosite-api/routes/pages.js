@@ -109,9 +109,9 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
 
 publishedRouter.get("/:siteId", (req, res) => {
   const store = readStore();
-  const site = findSite(store, req);
+  const site = store.sites.find((item) => item.id === req.params.siteId);
   if (!site) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
-  const pages = store.pages.filter((page) => page.siteId === site.id && page.workspaceId === req.workspaceId);
+  const pages = store.pages.filter((page) => page.siteId === site.id);
   const title = escapeHtml(pages[0]?.seo?.title || site.name);
   const sections = pages.flatMap((page) => page.sections || []).map((section) => `
       <section>

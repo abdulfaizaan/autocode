@@ -19,7 +19,7 @@ export function createApp() {
   app.use("/sites", requireAuth, pagesRouter);
   app.use("/pages", requireAuth, pageVersionsRouter);
   app.use("/sites", requireAuth, seoRouter);
-  app.use("/published", requireAuth, publishedRouter);
+  app.use("/published", publishedRouter);
   return app;
 }
 
