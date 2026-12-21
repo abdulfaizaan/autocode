@@ -13,7 +13,6 @@ import {
   Phone,
   Building2,
   Calendar,
-  MoreHorizontal,
 } from "lucide-react";
 
 function Leads() {

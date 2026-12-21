@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Search,
@@ -14,8 +14,9 @@ import {
   BarChart3,
   X,
 } from "lucide-react";
+import { api } from "../lib/api";
 
-function SEO() {
+function SEO({ siteId }) {
   const [keywords, setKeywords] = useState([
     { id: 1, name: "website builder", position: 4, volume: "12.5K", status: "Improving" },
     { id: 2, name: "AI website design", position: 8, volume: "8.2K", status: "Improving" },
@@ -25,6 +26,8 @@ function SEO() {
 
   const [newKeyword, setNewKeyword] = useState("");
   const [showModal, setShowModal] = useState(false);
+  const [report, setReport] = useState({ score: 0, issues: [] });
+  const [status, setStatus] = useState("");
 
   const [metaTitle, setMetaTitle] = useState(
     "Autosite - AI Website Builder"
@@ -34,11 +37,29 @@ function SEO() {
     "Create beautiful, responsive websites effortlessly with Autosite AI Website Builder."
   );
 
+  useEffect(() => {
+    if (!siteId) return;
+    api.getSeoReport(siteId)
+      .then(setReport)
+      .catch((error) => setStatus(error.message || "Could not load SEO report"));
+  }, [siteId]);
+
+  async function fixAll() {
+    if (!siteId) return setStatus("Generate a site first");
+    try {
+      setReport(await api.fixSeo(siteId));
+      setStatus("SEO issues fixed");
+    } catch (error) {
+      setStatus(error.message || "SEO fix failed");
+    }
+  }
+
+  // ponytail: keyword tracking stays local UI state until Person B adds the analytics endpoint.
   const auditItems = [
-    { name: "Meta title is configured", done: true },
-    { name: "Meta description is configured", done: true },
+    { name: "Meta title is configured", done: !report.issues.some((issue) => issue.key === "titleMissing") },
+    { name: "Meta description is configured", done: !report.issues.some((issue) => issue.key === "descriptionMissing") },
     { name: "Mobile-friendly design", done: true },
-    { name: "Image alt text", done: false },
+    { name: "Image alt text", done: !report.issues.some((issue) => issue.key === "altTextMissing") },
     { name: "XML sitemap", done: true },
     { name: "Broken links check", done: false },
   ];
@@ -70,7 +91,7 @@ function SEO() {
   const seoStats = [
     {
       title: "SEO Score",
-      value: "92/100",
+      value: `${report.score}/100`,
       icon: Gauge,
       change: "+8.5%",
     },
@@ -116,10 +137,10 @@ function SEO() {
 
         <button
           className="seo-add-btn"
-          onClick={() => setShowModal(true)}
+          onClick={fixAll}
         >
-          <Plus size={18} />
-          Add Keyword
+          <CheckCircle size={18} />
+          Fix all issues
         </button>
 
       </div>
@@ -170,7 +191,7 @@ function SEO() {
 
           <div className="seo-score-circle">
             <div>
-              <h2>92</h2>
+              <h2>{report.score}</h2>
               <span>out of 100</span>
             </div>
           </div>
@@ -249,6 +270,8 @@ function SEO() {
         </div>
 
       </section>
+
+      {status && <p className="meta-counter">{status}</p>}
 
       {/* KEYWORD ANALYSIS */}
 

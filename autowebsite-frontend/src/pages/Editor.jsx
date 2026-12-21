@@ -1,11 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Monitor,
   Smartphone,
-  Type,
   Palette,
-  Image,
   Layout,
   Plus,
   Trash2,
@@ -13,9 +11,13 @@ import {
   Eye,
   Globe,
   Sparkles,
+  RotateCcw,
+  Upload,
 } from "lucide-react";
+import { api } from "../lib/api";
+import { editorStateFromPage, savedPageFromPage } from "../lib/editorPage";
 
-function Editor() {
+function Editor({ siteId, pageId }) {
   const [title, setTitle] = useState("Build Something Amazing");
   const [subtitle, setSubtitle] = useState(
     "Create beautiful websites with the power of AI."
@@ -29,17 +31,39 @@ function Editor() {
 
   const [device, setDevice] = useState("desktop");
 
-  const [sections, setSections] = useState([
-    "Hero Section",
-    "About Section",
-    "Services Section",
-    "Contact Section",
-  ]);
+  const [sections, setSections] = useState(editorStateFromPage(null).sections);
+  const [sourcePage, setSourcePage] = useState(null);
+  const [versions, setVersions] = useState([]);
+  const [status, setStatus] = useState("");
+
+  function applyPage(page) {
+    setSourcePage(page);
+    const state = editorStateFromPage(page);
+    setTitle(state.title);
+    setSubtitle(state.subtitle);
+    setButtonText(state.buttonText);
+    setThemeColor(state.themeColor);
+    setSections(state.sections);
+    return api.getVersions(page.id).then(setVersions);
+  }
+
+  useEffect(() => {
+    if (!siteId) return;
+    api.getSitePages(siteId)
+      .then((pages) => {
+        const page = pages.find((item) => item.id === pageId) || pages[0];
+        if (page) return applyPage(page);
+        return undefined;
+      })
+      .catch((error) => setStatus(error.message || "Could not load page"));
+  }, [siteId, pageId]);
+
+  const currentPageId = pageId;
 
   const addSection = () => {
     setSections([
       ...sections,
-      `New Section ${sections.length + 1}`,
+      { type: "custom", title: `New Section ${sections.length + 1}`, body: "" },
     ]);
   };
 
@@ -49,20 +73,43 @@ function Editor() {
     );
   };
 
-  const saveChanges = () => {
-    localStorage.setItem(
-      "autosite_editor",
-      JSON.stringify({
-        title,
-        subtitle,
-        buttonText,
-        themeColor,
-        sections,
-      })
-    );
+  async function saveChanges() {
+    if (!siteId || !currentPageId) {
+      setStatus("Generate a site first");
+      return;
+    }
+    try {
+      const saved = await api.savePage(siteId, currentPageId, savedPageFromPage(sourcePage, {
+        title, subtitle, buttonText, themeColor, sections,
+      }));
+      setSourcePage(saved);
+      setStatus("Changes saved");
+      const nextVersions = await api.getVersions(currentPageId);
+      setVersions(nextVersions);
+    } catch (error) {
+      setStatus(error.message || "Save failed");
+    }
+  }
 
-    alert("Your changes have been saved!");
-  };
+  async function publishSite() {
+    if (!siteId) return setStatus("Generate a site first");
+    try {
+      await api.publish(siteId);
+      setStatus("Site published");
+    } catch (error) {
+      setStatus(error.message || "Publish failed");
+    }
+  }
+
+  async function restore(version) {
+    try {
+      const page = await api.restoreVersion(siteId, currentPageId, version);
+      await applyPage(page);
+      setStatus(`Restored version ${version}`);
+    } catch (error) {
+      setStatus(error.message || "Restore failed");
+    }
+  }
 
   return (
     <div className="editor-page">
@@ -93,6 +140,14 @@ function Editor() {
           </button>
 
           <button
+            className="preview-btn"
+            onClick={publishSite}
+          >
+            <Upload size={17} />
+            Publish
+          </button>
+
+          <button
             className="save-btn"
             onClick={saveChanges}
           >
@@ -105,6 +160,20 @@ function Editor() {
       </div>
 
       {/* EDITOR WORKSPACE */}
+
+      {status && <p className="meta-counter">{status}</p>}
+
+      {versions.length > 0 && (
+        <div className="seo-audit-grid">
+          {versions.map((version) => (
+            <div className="seo-audit-item" key={version.id}>
+              <RotateCcw size={17} />
+              <span>Version {version.version}</span>
+              <button className="explore-btn" onClick={() => restore(version.version)}>Restore</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="editor-workspace">
 
@@ -200,7 +269,7 @@ function Editor() {
 
                   <span>
                     <Layout size={16} />
-                    {section}
+                    {section.title}
                   </span>
 
                   <button
@@ -282,7 +351,7 @@ function Editor() {
 
               {/* HERO SECTION */}
 
-              {sections.includes("Hero Section") && (
+              {sections.some((section) => section.type === "hero") && (
 
                 <section
                   className="preview-hero"
@@ -314,7 +383,7 @@ function Editor() {
               {/* OTHER SECTIONS */}
 
               {sections
-                .filter((section) => section !== "Hero Section")
+                .filter((section) => section.type !== "hero")
                 .map((section, index) => (
 
                   <section
@@ -322,11 +391,9 @@ function Editor() {
                     key={index}
                   >
 
-                    <h2>{section}</h2>
+                    <h2>{section.title}</h2>
 
-                    <p>
-                      Customize this section for your website.
-                    </p>
+                    <p>{section.body || "Customize this section for your website."}</p>
 
                   </section>
 
