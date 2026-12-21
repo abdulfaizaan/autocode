@@ -22,6 +22,12 @@ generationRouter.post("/", (req, res) => {
 generationRouter.get("/:id", (req, res) => {
   const job = store.getJob(req.params.id, req.workspaceId);
   if (!job) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
+  res.json(job);
+});
+
+generationRouter.post("/:id/advance", (req, res) => {
+  const job = store.getJob(req.params.id, req.workspaceId);
+  if (!job) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
   const next = store.advanceJob(job.id, req.workspaceId, buildGeneratedSite);
   res.json(next || job);
 });

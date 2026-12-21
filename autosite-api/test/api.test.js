@@ -16,7 +16,11 @@ function listen(app) {
   return { server, origin: `http://127.0.0.1:${port}` };
 }
 
-const headers = { "content-type": "application/json", authorization: "Bearer demo-token-workspace-1" };
+async function login(origin, creds = { email: "owner@autosite.test", password: "demo" }) {
+  const res = await fetch(`${origin}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(creds) });
+  const body = await res.json();
+  return { status: res.status, body, headers: { "content-type": "application/json", authorization: `Bearer ${body.token}` } };
+}
 
 beforeEach(() => resetDb());
 after(() => resetDb());
@@ -31,40 +35,65 @@ test("protected dashboard rejects missing token", async () => {
 
 test("login returns workspace token", async () => {
   const { server, origin } = listen(createApp());
-  const res = await fetch(`${origin}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "owner@autosite.test", password: "demo" }) });
-  const body = await res.json();
-  assert.equal(res.status, 200);
-  assert.equal(body.token, "demo-token-workspace-1");
+  const { status, body } = await login(origin);
+  assert.equal(status, 200);
+  assert.equal(typeof body.token, "string");
+  assert.ok(body.token.length > 20);
   assert.equal(body.workspace.id, "ws_1");
+  server.close();
+});
+
+test("login rejects wrong password", async () => {
+  const { server, origin } = listen(createApp());
+  const { status } = await login(origin, { email: "owner@autosite.test", password: "wrong" });
+  assert.equal(status, 401);
+  server.close();
+});
+
+test("logout invalidates session", async () => {
+  const { server, origin } = listen(createApp());
+  const { body, headers } = await login(origin);
+  const out = await fetch(`${origin}/auth/logout`, { method: "POST", headers: { authorization: `Bearer ${body.token}` } });
+  assert.equal(out.status, 200);
+  const res = await fetch(`${origin}/api/dashboard/summary`, { headers });
+  assert.equal(res.status, 401);
   server.close();
 });
 
 test("generation job advances nine steps and creates a site", async () => {
   const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
   const created = await fetch(`${origin}/generation-jobs`, { method: "POST", headers, body: JSON.stringify({ prompt: "A modern bakery in Lahore", pages: ["home", "about", "contact"], addOns: [] }) });
   const job = await created.json();
   assert.equal(created.status, 201);
   assert.equal(job.totalSteps, 9);
+  const before = await (await fetch(`${origin}/generation-jobs/${job.id}`, { headers })).json();
+  assert.equal(before.step, 0); // GET is read-only
   let latest = job;
   while (latest.status !== "done") {
-    latest = await (await fetch(`${origin}/generation-jobs/${job.id}`, { headers })).json();
+    latest = await (await fetch(`${origin}/generation-jobs/${job.id}/advance`, { method: "POST", headers })).json();
   }
+  // GET is read-only
+  const read = await (await fetch(`${origin}/generation-jobs/${job.id}`, { headers })).json();
+  assert.equal(read.status, "done");
+  assert.equal(read.step, 9);
   assert.equal(latest.step, 9);
   assert.equal(latest.status, "done");
   assert.ok(latest.siteId);
   server.close();
 });
 
-async function createDoneSite(origin) {
+async function createDoneSite(origin, headers) {
   const created = await fetch(`${origin}/generation-jobs`, { method: "POST", headers, body: JSON.stringify({ prompt: "Bakery site", pages: ["home"], addOns: [] }) });
   let job = await created.json();
-  while (job.status !== "done") job = await (await fetch(`${origin}/generation-jobs/${job.id}`, { headers })).json();
+  while (job.status !== "done") job = await (await fetch(`${origin}/generation-jobs/${job.id}/advance`, { method: "POST", headers })).json();
   return { siteId: job.siteId, pageId: job.pageId };
 }
 
 test("page save creates a version and restore returns old content", async () => {
   const { server, origin } = listen(createApp());
-  const { siteId, pageId } = await createDoneSite(origin);
+  const { headers } = await login(origin);
+  const { siteId, pageId } = await createDoneSite(origin, headers);
   const updated = await fetch(`${origin}/sites/${siteId}/pages/${pageId}`, { method: "PUT", headers, body: JSON.stringify({ title: "Changed", sections: [], seo: { title: "Changed", description: "Changed", keywords: "" } }) });
   assert.equal(updated.status, 200);
   const versions = await (await fetch(`${origin}/pages/${pageId}/versions`, { headers })).json();
@@ -79,7 +108,8 @@ test("page save creates a version and restore returns old content", async () => 
 
 test("publish creates static HTML and unpublished site is not public", async () => {
   const { server, origin } = listen(createApp());
-  const { siteId } = await createDoneSite(origin);
+  const { headers } = await login(origin);
+  const { siteId } = await createDoneSite(origin, headers);
   const before = await fetch(`${origin}/published/${siteId}`);
   assert.equal(before.status, 404);
   const published = await (await fetch(`${origin}/sites/${siteId}/publish`, { method: "POST", headers })).json();
@@ -92,7 +122,8 @@ test("publish creates static HTML and unpublished site is not public", async () 
 
 test("SEO report lists issues and fix-all resolves them", async () => {
   const { server, origin } = listen(createApp());
-  const { siteId, pageId } = await createDoneSite(origin);
+  const { headers } = await login(origin);
+  const { siteId, pageId } = await createDoneSite(origin, headers);
   const before = await (await fetch(`${origin}/sites/${siteId}/seo/report`, { headers })).json();
   assert.ok(before.issues.some((issue) => issue.key === "altTextMissing"));
   const fixed = await (await fetch(`${origin}/sites/${siteId}/seo/fix-all`, { method: "POST", headers })).json();
@@ -112,9 +143,6 @@ test("protected routes reject an invalid token", async () => {
 });
 
 test("valid token cannot read or mutate another workspace", async () => {
-  const { store } = await import("../store.js");
-  store.createSite({ workspaceId: "ws_2", name: "Other site", description: "secret" }); // won't exist because ws_2 not seeded; insert directly
-  // create ws_2 data directly via DB
   const { db } = await import("../db.js");
   db.prepare("INSERT OR IGNORE INTO workspaces (id,name) VALUES ('ws_2','Other')").run();
   db.prepare("INSERT INTO sites (id,workspace_id,name,description,status,theme_color,published) VALUES ('site_ws2','ws_2','Other site','secret','draft','#000',0)").run();
@@ -123,6 +151,7 @@ test("valid token cannot read or mutate another workspace", async () => {
   db.prepare("INSERT INTO seo_reports (id,workspace_id,site_id,score,issues_json,created_at) VALUES ('seo_ws2','ws_2','site_ws2',0,'[]','2026-01-01T00:00:00Z')").run();
 
   const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
   for (const [url, options] of [
     [`${origin}/sites/site_ws2/pages/page_ws2`, { headers }],
     [`${origin}/sites/site_ws2/pages/page_ws2`, { method: "PUT", headers, body: JSON.stringify({ title: "Hacked" }) }],
@@ -146,6 +175,7 @@ test("valid token cannot read or mutate another workspace", async () => {
 
 test("site CRUD is workspace scoped", async () => {
   const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
   const created = await (await fetch(`${origin}/api/sites`, { method: "POST", headers, body: JSON.stringify({ name: "My Site" }) })).json();
   assert.equal(created.name, "My Site");
   assert.ok(created.id);

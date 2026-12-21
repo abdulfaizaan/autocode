@@ -44,6 +44,7 @@ export const api = {
   deleteSite: (siteId) => request(`/api/sites/${siteId}`, { method: "DELETE" }),
   createJob: (payload) => request("/generation-jobs", { method: "POST", body: JSON.stringify(payload) }),
   getJob: (id) => request(`/generation-jobs/${id}`),
+  advanceJob: (id) => request(`/generation-jobs/${id}/advance`, { method: "POST" }),
   getSitePages: (siteId) => request(`/sites/${siteId}/pages`),
   savePage: (siteId, pageId, payload) => request(`/sites/${siteId}/pages/${pageId}`, { method: "PUT", body: JSON.stringify(payload) }),
   getVersions: (pageId) => request(`/pages/${pageId}/versions`),

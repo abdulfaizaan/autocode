@@ -25,7 +25,7 @@ function Generate({ jobId, onOpenEditor, onViewSite, onDone }) {
     let cancelled = false;
     const poll = async () => {
       try {
-        const next = await api.getJob(jobId);
+        const next = await api.advanceJob(jobId);
         if (!cancelled) setJob(next);
         if (next.status === "done") { onDoneRef.current?.(next); return; }
         if (!cancelled) setTimeout(poll, 400);

@@ -1,4 +1,4 @@
-﻿import { db, nowIso, uid, parseJson } from "./db.js";
+﻿import { db, nowIso, uid, parseJson, hashPassword, verifyPassword, createSessionToken, hashToken } from "./db.js";
 export { resetDb, openDb } from "./db.js";
 
 const rowToSite = (r) => r && ({ id:r.id, workspaceId:r.workspace_id, name:r.name, description:r.description, status:r.status, themeColor:r.theme_color, published:!!r.published, publishedAt:r.published_at });
@@ -7,7 +7,41 @@ const rowToJob = (r) => r && ({ id:r.id, workspaceId:r.workspace_id, status:r.st
 const rowToVersion = (r) => r && ({ id:r.id, pageId:r.page_id, workspaceId:r.workspace_id, version:r.version, content:parseJson(r.content_json,null), createdAt:r.created_at });
 const rowToReport = (r) => r && ({ id:r.id, workspaceId:r.workspace_id, siteId:r.site_id, score:r.score, issues:parseJson(r.issues_json,[]), createdAt:r.created_at });
 
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 export const store = {
+  // auth
+  findUserByEmail(email) {
+    return db.prepare("SELECT id, email, workspace_id as workspaceId, password_hash as passwordHash FROM users WHERE email=?").get(String(email || "").toLowerCase().trim()) || null;
+  },
+  verifyLogin(email, password) {
+    const user = this.findUserByEmail(email);
+    if (!user || !verifyPassword(password, user.passwordHash)) return null;
+    return user;
+  },
+  createSession(user) {
+    const token = createSessionToken();
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+    db.prepare("INSERT INTO sessions (token_hash,user_id,workspace_id,expires_at) VALUES (?,?,?,?)").run(hashToken(token), user.id, user.workspaceId, expiresAt);
+    return { token, expiresAt };
+  },
+  getSession(token) {
+    const row = db.prepare("SELECT s.token_hash, s.user_id as userId, s.workspace_id as workspaceId, s.expires_at as expiresAt, u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?").get(hashToken(token));
+    if (!row) return null;
+    if (new Date(row.expiresAt).getTime() <= Date.now()) {
+      db.prepare("DELETE FROM sessions WHERE token_hash=?").run(row.token_hash);
+      return null;
+    }
+    return row;
+  },
+  deleteSession(token) {
+    db.prepare("DELETE FROM sessions WHERE token_hash=?").run(hashToken(token));
+  },
+  getWorkspace(id) {
+    const row = db.prepare("SELECT id, name FROM workspaces WHERE id=?").get(id);
+    return row || null;
+  },
+
   getSites(workspaceId) { return db.prepare("SELECT * FROM sites WHERE workspace_id=? ORDER BY rowid DESC").all(workspaceId).map(rowToSite); },
   getSite(siteId, workspaceId) { return rowToSite(db.prepare("SELECT * FROM sites WHERE id=? AND workspace_id=?").get(siteId, workspaceId)); },
   getSiteAny(siteId) { return rowToSite(db.prepare("SELECT * FROM sites WHERE id=?").get(siteId)); },
