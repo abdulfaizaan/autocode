@@ -82,9 +82,10 @@ function App() {
           setWebsites(sites);
           setSelectedSiteId((current) => current || sites[0].id);
         }
+        const localLeads = (() => { try { return (JSON.parse(localStorage.getItem("autosite_leads")) || []).length; } catch { return 0; } })();
         setStats((previous) => previous.map((stat) => {
           if (stat.title === "Total Websites") return { ...stat, value: String(summary.websites).padStart(2, "0") };
-          if (stat.title === "Total Leads") return { ...stat, value: String(summary.leads).padStart(2, "0") };
+          if (stat.title === "Total Leads") return { ...stat, value: String(localLeads).padStart(2, "0") };
           if (stat.title === "SEO Score") return { ...stat, value: `${summary.seoScore}%` };
           return stat;
         }));
@@ -234,20 +235,20 @@ function App() {
 
           <div className="website-grid">
             {websites.map((website, index) => (
-              <div className="website-card" key={index}>
+              <div className="website-card" key={website.id || index} onClick={() => openSite(website)} style={{ cursor: "pointer" }}>
                 <div className="website-preview">
                   <div className="preview-icon">
                     <Monitor size={42} />
                   </div>
 
                   <span className="draft-badge">
-                    {website.status}
+                    {website.status || "Draft"}
                   </span>
                 </div>
 
                 <div className="website-info">
                   <h3>{website.name}</h3>
-                  <p>{website.type}</p>
+                  <p>{website.description || website.type || "Website"}</p>
                 </div>
               </div>
             ))}
@@ -320,6 +321,19 @@ function App() {
     loadDashboard();
   };
 
+  const openSite = async (site) => {
+    const siteId = site?.siteId || site?.id;
+    if (!siteId) return;
+    setSelectedSiteId(siteId);
+    try {
+      const pages = await api.getSitePages(siteId);
+      setSelectedPageId(pages[0]?.id || null);
+    } catch {
+      setSelectedPageId(null);
+    }
+    setActive("Editor");
+  };
+
   const viewGeneratedSite = (job) => {
     if (job?.siteId) window.open(`/published/${job.siteId}`, "_blank", "noopener");
   };
@@ -343,7 +357,8 @@ function App() {
         return (
           <Websites
             websites={websites}
-            setWebsites={setWebsites}
+            onRefresh={loadDashboard}
+            onOpen={openSite}
           />
         );
 

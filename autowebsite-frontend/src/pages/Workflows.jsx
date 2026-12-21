@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Workflow,
@@ -17,8 +17,8 @@ import {
   X,
 } from "lucide-react";
 
-function Workflows() {
-  const [workflows, setWorkflows] = useState([
+const WF_KEY = "autosite_workflows";
+const DEFAULT_WORKFLOWS = [
     {
       id: 1,
       name: "Welcome New Visitors",
@@ -46,7 +46,13 @@ function Workflows() {
       runs: 24,
       icon: Globe,
     },
-  ]);
+  ];
+
+function Workflows() {
+  const [workflows, setWorkflows] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(WF_KEY)) || DEFAULT_WORKFLOWS; } catch { return DEFAULT_WORKFLOWS; }
+  });
+  useEffect(() => { localStorage.setItem(WF_KEY, JSON.stringify(workflows)); }, [workflows]);
 
   const [search, setSearch] = useState("");
   const [showModal, setShowModal] = useState(false);

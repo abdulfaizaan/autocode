@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   Users,
@@ -15,8 +15,8 @@ import {
   Calendar,
 } from "lucide-react";
 
-function Leads() {
-  const [leads, setLeads] = useState([
+const LEADS_KEY = "autosite_leads";
+const DEFAULT_LEADS = [
     {
       id: 1,
       name: "Rahul Sharma",
@@ -53,7 +53,13 @@ function Leads() {
       status: "New",
       date: "09 Dec 2026",
     },
-  ]);
+  ];
+
+function Leads() {
+  const [leads, setLeads] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(LEADS_KEY)) || DEFAULT_LEADS; } catch { return DEFAULT_LEADS; }
+  });
+  useEffect(() => { localStorage.setItem(LEADS_KEY, JSON.stringify(leads)); }, [leads]);
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");

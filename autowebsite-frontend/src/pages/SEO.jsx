@@ -28,29 +28,48 @@ function SEO({ siteId }) {
   const [showModal, setShowModal] = useState(false);
   const [report, setReport] = useState({ score: 0, issues: [] });
   const [status, setStatus] = useState("");
+  const [page, setPage] = useState(null);
 
-  const [metaTitle, setMetaTitle] = useState(
-    "Autosite - AI Website Builder"
-  );
-
-  const [metaDescription, setMetaDescription] = useState(
-    "Create beautiful, responsive websites effortlessly with Autosite AI Website Builder."
-  );
+  const [metaTitle, setMetaTitle] = useState("");
+  const [metaDescription, setMetaDescription] = useState("");
 
   useEffect(() => {
     if (!siteId) return;
-    api.getSeoReport(siteId)
-      .then(setReport)
-      .catch((error) => setStatus(error.message || "Could not load SEO report"));
+    api.getSeoReport(siteId).then(setReport).catch((error) => setStatus(error.message || "Could not load SEO report"));
+    api.getSitePages(siteId).then((pages) => {
+      const first = pages[0];
+      if (!first) return;
+      setPage(first);
+      setMetaTitle(first.seo?.title || "");
+      setMetaDescription(first.seo?.description || "");
+    }).catch(() => {});
   }, [siteId]);
 
   async function fixAll() {
-    if (!siteId) return setStatus("Generate a site first");
+    if (!siteId) return setStatus("Select a site first");
     try {
-      setReport(await api.fixSeo(siteId));
+      const next = await api.fixSeo(siteId);
+      setReport(next);
+      if (page) {
+        const pages = await api.getSitePages(siteId);
+        const fresh = pages.find((p) => p.id === page.id) || pages[0];
+        if (fresh) { setPage(fresh); setMetaTitle(fresh.seo?.title || ""); setMetaDescription(fresh.seo?.description || ""); }
+      }
       setStatus("SEO issues fixed");
     } catch (error) {
       setStatus(error.message || "SEO fix failed");
+    }
+  }
+
+  async function saveMeta() {
+    if (!siteId || !page) return setStatus("Select a site first");
+    try {
+      const saved = await api.savePage(siteId, page.id, { ...page, seo: { ...(page.seo || {}), title: metaTitle, description: metaDescription, altTextMissing: page.seo?.altTextMissing || false } });
+      setPage(saved);
+      setReport(await api.getSeoReport(siteId));
+      setStatus("Meta tags saved");
+    } catch (error) {
+      setStatus(error.message || "Could not save meta tags");
     }
   }
 
@@ -196,15 +215,14 @@ function SEO({ siteId }) {
             </div>
           </div>
 
-          <h3>Excellent Performance!</h3>
+          <h3>{report.score >= 80 ? "Excellent Performance!" : report.score >= 50 ? "Good progress" : "Needs attention"}</h3>
 
           <p>
-            Your website has a strong SEO foundation.
-            Continue improving your content and technical SEO.
+            {report.score >= 80 ? "Your website has a strong SEO foundation. Continue improving your content and technical SEO." : "Fix the issues below to improve your search visibility."}
           </p>
 
           <div className="seo-progress">
-            <div></div>
+            <div style={{ width: `${report.score}%` }}></div>
           </div>
 
         </div>
@@ -439,6 +457,11 @@ function SEO({ siteId }) {
           <span className="meta-counter">
             {metaDescription.length}/160 characters
           </span>
+
+          <button className="seo-add-btn" onClick={saveMeta} style={{ marginTop: 12 }}>
+            <CheckCircle size={17} />
+            Save meta tags
+          </button>
 
         </div>
 
