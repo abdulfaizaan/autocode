@@ -3,10 +3,12 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypt
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { config } from "./config.js";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const defaultPath = path.join(dir, "data", "autosite.db");
-let dbPath = process.env.AUTOSITE_DB_PATH || defaultPath;
+// ponytail: single strong-password owner is a bridge until sub-project #2 adds real provisioning; remove the seed then.
+let dbPath = config.dbPath;
 export let db;
 
 function schema() {
@@ -32,11 +34,11 @@ function schema() {
   const seed = db.prepare("SELECT 1 FROM workspaces WHERE id=?").get("ws_1");
   if (!seed) {
     db.prepare("INSERT INTO workspaces (id,name) VALUES (?,?)").run("ws_1", "Demo Studio");
-    db.prepare("INSERT INTO users (id,email,workspace_id,password_hash) VALUES (?,?,?,?)").run("u_1", "owner@autosite.test", "ws_1", hashPassword(process.env.AUTOSITE_DEMO_PASSWORD || "demo"));
+    db.prepare("INSERT INTO users (id,email,workspace_id,password_hash) VALUES (?,?,?,?)").run("u_1", "owner@autosite.test", "ws_1", hashPassword(config.ownerPassword));
   }
   const demo = db.prepare("SELECT id, password_hash FROM users WHERE email=?").get("owner@autosite.test");
   if (demo && !demo.password_hash) {
-    db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(hashPassword(process.env.AUTOSITE_DEMO_PASSWORD || "demo"), demo.id);
+    db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(hashPassword(config.ownerPassword), demo.id);
   }
 }
 
@@ -75,7 +77,7 @@ export function openDb(pathname = dbPath) {
 export function resetDb() {
   db.exec("DELETE FROM sessions; DELETE FROM events; DELETE FROM seo_reports; DELETE FROM page_versions; DELETE FROM generation_jobs; DELETE FROM pages; DELETE FROM sites; DELETE FROM users; DELETE FROM workspaces;");
   db.prepare("INSERT INTO workspaces (id,name) VALUES (?,?)").run("ws_1", "Demo Studio");
-  db.prepare("INSERT INTO users (id,email,workspace_id,password_hash) VALUES (?,?,?,?)").run("u_1", "owner@autosite.test", "ws_1", hashPassword(process.env.AUTOSITE_DEMO_PASSWORD || "demo"));
+  db.prepare("INSERT INTO users (id,email,workspace_id,password_hash) VALUES (?,?,?,?)").run("u_1", "owner@autosite.test", "ws_1", hashPassword(config.ownerPassword));
 }
 
 openDb();

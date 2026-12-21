@@ -29,8 +29,16 @@ test("protected dashboard rejects missing token", async () => {
   const { server, origin } = listen(createApp());
   const res = await fetch(`${origin}/api/dashboard/summary`);
   assert.equal(res.status, 401);
-  assert.deepEqual(await res.json(), { error: { code: "UNAUTHORIZED", message: "Bearer token required" } });
+  assert.deepEqual(await res.json(), { error: { code: "UNAUTHORIZED", message: "Session required" } });
   server.close();
+});
+
+test("error contract defines every code this suite asserts", async () => {
+  const { ERRORS } = await import("../contracts.js");
+  assert.equal(ERRORS.INVALID_CREDENTIALS, "Invalid email or password");
+  assert.equal(ERRORS.FORBIDDEN, "Origin not allowed");
+  assert.equal(ERRORS.RATE_LIMITED, "Too many requests");
+  assert.equal(ERRORS.INTERNAL, "Internal server error");
 });
 
 test("login returns workspace token", async () => {
@@ -149,7 +157,7 @@ test("protected routes reject an invalid token", async () => {
   const { server, origin } = listen(createApp());
   const res = await fetch(`${origin}/api/dashboard/summary`, { headers: { authorization: "Bearer wrong-token" } });
   assert.equal(res.status, 401);
-  assert.deepEqual(await res.json(), { error: { code: "INVALID_TOKEN", message: "Invalid bearer token" } });
+  assert.deepEqual(await res.json(), { error: { code: "INVALID_TOKEN", message: "Invalid session" } });
   server.close();
 });
 
