@@ -14,7 +14,7 @@ dashboardRouter.get("/summary", (req, res) => {
     chatbot: 0,
     seoScore: store.avgSeoScore(req.workspaceId),
     blog: 0,
-    uptime: 99.9,
+    uptime: null,
     events: store.listEvents(req.workspaceId),
   });
 });
