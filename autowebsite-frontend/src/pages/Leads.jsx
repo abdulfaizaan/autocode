@@ -181,6 +181,7 @@ function Leads() {
           <p>
             Manage your potential customers and grow your business.
           </p>
+          <p className="meta-counter" style={{ marginTop: 8 }}>Demo data stored locally in this browser (not synced to the API).</p>
         </div>
 
         <button
@@ -210,7 +211,7 @@ function Leads() {
 
               <h2>{stat.value}</h2>
 
-              <p>Workspace overview</p>
+              <p>Local demo data</p>
 
             </div>
           );

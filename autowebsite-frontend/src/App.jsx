@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 
 import {
   LayoutDashboard,
@@ -31,8 +31,29 @@ import { api } from "./lib/api";
 
 import "./App.css";
 
+const ROUTES = {
+  "/": "Studio",
+  "/studio": "Studio",
+  "/generate": "Generate",
+  "/websites": "Websites",
+  "/editor": "Editor",
+  "/workflows": "Workflows",
+  "/seo": "SEO",
+  "/leads": "Leads",
+};
+
+function pageFromLocation() {
+  return ROUTES[window.location.pathname] || "Studio";
+}
+
+function navigate(page) {
+  const path = Object.keys(ROUTES).find((key) => ROUTES[key] === page) || "/";
+  if (window.location.pathname !== path) window.history.pushState({}, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
 function App() {
-  const [active, setActive] = useState("Studio");
+  const [active, setActive] = useState(pageFromLocation());
   const [prompt, setPrompt] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [jobId, setJobId] = useState(null);
@@ -40,18 +61,7 @@ function App() {
   const [selectedPageId, setSelectedPageId] = useState(null);
   const [apiOffline, setApiOffline] = useState(false);
 
-  const [websites, setWebsites] = useState([
-    {
-      name: "My Portfolio",
-      type: "Personal Website",
-      status: "Draft",
-    },
-    {
-      name: "Business Website",
-      type: "Business Website",
-      status: "Draft",
-    },
-  ]);
+  const [websites, setWebsites] = useState([]);
 
   // SIDEBAR NAVIGATION
 
@@ -68,10 +78,10 @@ function App() {
   // DASHBOARD STATISTICS
 
   const [stats, setStats] = useState([
-    { title: "Total Websites", value: "02", icon: Globe },
-    { title: "Total Leads", value: "128", icon: Users },
-    { title: "SEO Score", value: "92%", icon: Search },
-    { title: "Active Workflows", value: "08", icon: Workflow },
+    { title: "Total Websites", value: "0", icon: Globe },
+    { title: "Total Leads", value: "0", icon: Users },
+    { title: "SEO Score", value: "—", icon: Search },
+    { title: "Active Workflows", value: "0", icon: Workflow },
   ]);
 
   const loadDashboard = () => {
@@ -83,10 +93,17 @@ function App() {
           setSelectedSiteId((current) => current || sites[0].id);
         }
         const localLeads = (() => { try { return (JSON.parse(localStorage.getItem("autosite_leads")) || []).length; } catch { return 0; } })();
+        const localWorkflows = (() => {
+          try {
+            const list = JSON.parse(localStorage.getItem("autosite_workflows")) || [];
+            return list.filter((workflow) => workflow.status === "Active").length;
+          } catch { return 0; }
+        })();
         setStats((previous) => previous.map((stat) => {
-          if (stat.title === "Total Websites") return { ...stat, value: String(summary.websites).padStart(2, "0") };
-          if (stat.title === "Total Leads") return { ...stat, value: String(localLeads).padStart(2, "0") };
-          if (stat.title === "SEO Score") return { ...stat, value: `${summary.seoScore}%` };
+          if (stat.title === "Total Websites") return { ...stat, value: String(summary.websites) };
+          if (stat.title === "Total Leads") return { ...stat, value: String(localLeads) };
+          if (stat.title === "SEO Score") return { ...stat, value: summary.seoScore ? `${summary.seoScore}%` : "—" };
+          if (stat.title === "Active Workflows") return { ...stat, value: String(localWorkflows) };
           return stat;
         }));
       })
@@ -95,6 +112,9 @@ function App() {
 
   useEffect(() => {
     loadDashboard();
+    const syncPage = () => setActive(pageFromLocation());
+    window.addEventListener("popstate", syncPage);
+    return () => window.removeEventListener("popstate", syncPage);
   }, []);
 
   // AI WEBSITE GENERATOR
@@ -110,7 +130,7 @@ function App() {
       setSelectedSiteId(null);
       setSelectedPageId(null);
       setPrompt("");
-      setActive("Generate");
+      navigate("Generate");
     } catch (error) {
       alert(error.message || "Generation could not start");
     }
@@ -140,7 +160,7 @@ function App() {
 
         <button
           className="new-website-btn"
-          onClick={() => setActive("Websites")}
+          onClick={() => navigate("Websites")}
         >
           <Plus size={19} />
           New website
@@ -196,7 +216,7 @@ function App() {
 
       {/* STATISTICS */}
 
-      {apiOffline && <p className="meta-counter">API offline — showing local demo data.</p>}
+      {apiOffline && <p className="meta-counter">API offline - stats below are local demo values; retry in a moment.</p>}
 
       <section className="stats-grid">
         {stats.map((stat) => {
@@ -227,13 +247,21 @@ function App() {
               <p>Manage your recent projects.</p>
             </div>
 
-            <button onClick={() => setActive("Websites")}>
+            <button onClick={() => navigate("Websites")}>
               View all
               <ArrowUpRight size={17} />
             </button>
           </div>
 
           <div className="website-grid">
+            {!websites.length && (
+              <div className="website-card" style={{ cursor: "default" }}>
+                <div className="website-info">
+                  <h3>No websites yet</h3>
+                  <p>Generate one from the Studio prompt or create a website manually.</p>
+                </div>
+              </div>
+            )}
             {websites.map((website, index) => (
               <div className="website-card" key={website.id || index} onClick={() => openSite(website)} style={{ cursor: "pointer" }}>
                 <div className="website-preview">
@@ -296,7 +324,7 @@ function App() {
 
           <button
             className="explore-btn"
-            onClick={() => setActive("Editor")}
+            onClick={() => navigate("Editor")}
           >
             Explore workspace
             <ExternalLink size={16} />
@@ -307,7 +335,7 @@ function App() {
       {/* FOOTER */}
 
       <footer className="footer">
-        © 2026 Autosite Studio. Designed to create.
+        Â© 2026 Autosite Studio. Designed to create.
       </footer>
     </>
   );
@@ -317,7 +345,7 @@ function App() {
   const openGenerated = (job) => {
     setSelectedSiteId(job.siteId);
     setSelectedPageId(job.pageId);
-    setActive("Editor");
+    navigate("Editor");
     loadDashboard();
   };
 
@@ -331,7 +359,7 @@ function App() {
     } catch {
       setSelectedPageId(null);
     }
-    setActive("Editor");
+    navigate("Editor");
   };
 
   const viewGeneratedSite = async (job) => {
@@ -428,7 +456,7 @@ function App() {
                   active === item.name ? "active" : ""
                 }`}
                 onClick={() => {
-                  setActive(item.name);
+                  navigate(item.name);
                   setSidebarOpen(false);
                 }}
               >

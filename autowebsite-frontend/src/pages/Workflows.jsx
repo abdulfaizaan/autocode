@@ -18,39 +18,24 @@ import {
 } from "lucide-react";
 
 const WF_KEY = "autosite_workflows";
+const ICONS = { Mail, Users, Globe, Workflow };
 const DEFAULT_WORKFLOWS = [
-    {
-      id: 1,
-      name: "Welcome New Visitors",
-      description: "Send a welcome message to new website visitors.",
-      category: "Marketing",
-      status: "Active",
-      runs: 128,
-      icon: Mail,
-    },
-    {
-      id: 2,
-      name: "New Lead Notification",
-      description: "Get notified whenever a new lead is generated.",
-      category: "Leads",
-      status: "Active",
-      runs: 86,
-      icon: Users,
-    },
-    {
-      id: 3,
-      name: "Website Backup",
-      description: "Schedule regular website backup reminders.",
-      category: "Website",
-      status: "Paused",
-      runs: 24,
-      icon: Globe,
-    },
-  ];
+  { id: 1, name: "Welcome New Visitors", description: "Send a welcome message to new website visitors.", category: "Marketing", status: "Active", runs: 128, iconName: "Mail" },
+  { id: 2, name: "New Lead Notification", description: "Get notified whenever a new lead is generated.", category: "Leads", status: "Active", runs: 86, iconName: "Users" },
+  { id: 3, name: "Website Backup", description: "Schedule regular website backup reminders.", category: "Website", status: "Paused", runs: 24, iconName: "Globe" },
+];
+
+function iconFor(workflow) {
+  return ICONS[workflow.iconName] || (workflow.category === "Marketing" ? Mail : workflow.category === "Leads" ? Users : workflow.category === "Website" ? Globe : Workflow);
+}
 
 function Workflows() {
   const [workflows, setWorkflows] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(WF_KEY)) || DEFAULT_WORKFLOWS; } catch { return DEFAULT_WORKFLOWS; }
+    try {
+      const raw = JSON.parse(localStorage.getItem(WF_KEY));
+      if (!Array.isArray(raw)) return DEFAULT_WORKFLOWS;
+      return raw.map((w) => ({ ...w, iconName: w.iconName || "Workflow" }));
+    } catch { return DEFAULT_WORKFLOWS; }
   });
   useEffect(() => { localStorage.setItem(WF_KEY, JSON.stringify(workflows)); }, [workflows]);
 
@@ -67,12 +52,11 @@ function Workflows() {
     const newWorkflow = {
       id: Date.now(),
       name: newName,
-      description:
-        newDescription || "Your new automation workflow.",
+      description: newDescription || "Your new automation workflow.",
       category: "Custom",
       status: "Paused",
       runs: 0,
-      icon: Workflow,
+      iconName: "Workflow",
     };
 
     setWorkflows((previous) => [
@@ -147,6 +131,7 @@ function Workflows() {
           <p>
             Automate repetitive tasks and manage your workflows.
           </p>
+          <p className="meta-counter" style={{ marginTop: 8 }}>Demo workflows stored locally in this browser. No real automations run yet.</p>
         </div>
 
         <button
@@ -177,7 +162,7 @@ function Workflows() {
 
         <div className="workflow-stat-card">
           <Zap size={22} />
-          <span>Total Executions</span>
+          <span>Demo Runs</span>
           <h2>{totalRuns}</h2>
         </div>
 
@@ -212,8 +197,7 @@ function Workflows() {
       <div className="workflow-grid">
 
         {filteredWorkflows.map((workflow) => {
-
-          const Icon = workflow.icon;
+          const Icon = iconFor(workflow);
 
           return (
             <div

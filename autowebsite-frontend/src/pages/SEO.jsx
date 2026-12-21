@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 
 import {
   Search,
-  TrendingUp,
   Globe,
   Target,
   Plus,
@@ -26,7 +25,8 @@ function SEO({ siteId }) {
 
   const [newKeyword, setNewKeyword] = useState("");
   const [showModal, setShowModal] = useState(false);
-  const [report, setReport] = useState({ score: 0, issues: [] });
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(null);
 
@@ -35,7 +35,9 @@ function SEO({ siteId }) {
 
   useEffect(() => {
     if (!siteId) return;
-    api.getSeoReport(siteId).then(setReport).catch((error) => setStatus(error.message || "Could not load SEO report"));
+    setLoading(true);
+    setStatus("");
+    api.getSeoReport(siteId).then(setReport).catch((error) => setStatus(error.message || "Could not load SEO report")).finally(() => setLoading(false));
     api.getSitePages(siteId).then((pages) => {
       const first = pages[0];
       if (!first) return;
@@ -73,14 +75,16 @@ function SEO({ siteId }) {
     }
   }
 
-  // ponytail: keyword tracking stays local UI state until Person B adds the analytics endpoint.
+  // ponytail: keyword tracking stays local UI state until analytics endpoint exists.
+  const hasReport = !!report;
+  const issue = (key) => report?.issues?.some((i) => i.key === key);
   const auditItems = [
-    { name: "Meta title is configured", done: !report.issues.some((issue) => issue.key === "titleMissing") },
-    { name: "Meta description is configured", done: !report.issues.some((issue) => issue.key === "descriptionMissing") },
-    { name: "Mobile-friendly design", done: true },
-    { name: "Image alt text", done: !report.issues.some((issue) => issue.key === "altTextMissing") },
-    { name: "XML sitemap", done: true },
-    { name: "Broken links check", done: false },
+    { name: "Meta title is configured", status: !hasReport ? "unknown" : issue("titleMissing") ? "pending" : "done" },
+    { name: "Meta description is configured", status: !hasReport ? "unknown" : issue("descriptionMissing") ? "pending" : "done" },
+    { name: "Image alt text", status: !hasReport ? "unknown" : issue("altTextMissing") ? "pending" : "done" },
+    { name: "Mobile-friendly design", status: "unknown" },
+    { name: "XML sitemap", status: "unknown" },
+    { name: "Broken links check", status: "unknown" },
   ];
 
   const addKeyword = () => {
@@ -108,30 +112,10 @@ function SEO({ siteId }) {
   };
 
   const seoStats = [
-    {
-      title: "SEO Score",
-      value: `${report.score}/100`,
-      icon: Gauge,
-      change: "+8.5%",
-    },
-    {
-      title: "Organic Traffic",
-      value: "12.8K",
-      icon: TrendingUp,
-      change: "+12.4%",
-    },
-    {
-      title: "Keywords Tracked",
-      value: keywords.length.toString(),
-      icon: Target,
-      change: "Tracked",
-    },
-    {
-      title: "Indexed Pages",
-      value: "48",
-      icon: Globe,
-      change: "+6 Pages",
-    },
+    { title: "SEO Score", value: report ? `${report.score}/100` : "—", icon: Gauge, change: report ? "From SEO report" : "Select a site" },
+    { title: "Open Issues", value: report ? String(report.issues?.length ?? 0) : "—", icon: AlertCircle, change: report?.issues?.length ? "Needs fixes" : report ? "All clear" : "No report" },
+    { title: "Keywords Tracked", value: keywords.length.toString(), icon: Target, change: "Local demo" },
+    { title: "Pages Audited", value: page ? "1" : "0", icon: Globe, change: "Current site page" },
   ];
 
   return (
@@ -163,6 +147,10 @@ function SEO({ siteId }) {
         </button>
 
       </div>
+
+      {!siteId && <p className="meta-counter" style={{ marginBottom: 12 }}>Select a website to load its real SEO report.</p>}
+      {siteId && loading && <p className="meta-counter" style={{ marginBottom: 12 }}>Loading SEO report…</p>}
+      {siteId && !loading && !report && status && <p className="meta-counter" style={{ marginBottom: 12 }}>{status}</p>}
 
       {/* STATISTICS */}
 
@@ -210,19 +198,19 @@ function SEO({ siteId }) {
 
           <div className="seo-score-circle">
             <div>
-              <h2>{report.score}</h2>
+              <h2>{report?.score ?? "—"}</h2>
               <span>out of 100</span>
             </div>
           </div>
 
-          <h3>{report.score >= 80 ? "Excellent Performance!" : report.score >= 50 ? "Good progress" : "Needs attention"}</h3>
+          <h3>{report ? (report.score >= 80 ? "Excellent Performance!" : report.score >= 50 ? "Good progress" : "Needs attention") : "No report loaded"}</h3>
 
           <p>
-            {report.score >= 80 ? "Your website has a strong SEO foundation. Continue improving your content and technical SEO." : "Fix the issues below to improve your search visibility."}
+            {report ? (report.score >= 80 ? "Your website has a strong SEO foundation. Continue improving your content and technical SEO." : "Fix the issues below to improve your search visibility.") : "Select a website with a saved SEO report."}
           </p>
 
           <div className="seo-progress">
-            <div style={{ width: `${report.score}%` }}></div>
+            <div style={{ width: `${report?.score ?? 0}%` }}></div>
           </div>
 
         </div>
@@ -230,61 +218,35 @@ function SEO({ siteId }) {
         {/* WEBSITE PERFORMANCE */}
 
         <div className="seo-performance-card">
-
           <div className="seo-section-title">
             <div>
               <h2>Website Performance</h2>
-              <p>Overview of website optimization.</p>
+              <p>Real performance metrics are not connected yet.</p>
             </div>
-
             <BarChart3 size={22} />
           </div>
-
           <div className="performance-item">
             <div>
               <span>Page Speed</span>
-              <h3>94/100</h3>
+              <h3>Not measured</h3>
             </div>
-
-            <span className="performance-good">
-              Excellent
-            </span>
+            <span className="performance-good">Connect analytics</span>
           </div>
-
-          <div className="performance-bar">
-            <div style={{ width: "94%" }}></div>
-          </div>
-
           <div className="performance-item">
             <div>
               <span>Mobile Optimization</span>
-              <h3>88/100</h3>
+              <h3>Not measured</h3>
             </div>
-
-            <span className="performance-good">
-              Good
-            </span>
+            <span className="performance-good">Connect analytics</span>
           </div>
-
-          <div className="performance-bar">
-            <div style={{ width: "88%" }}></div>
-          </div>
-
           <div className="performance-item">
             <div>
               <span>Accessibility</span>
-              <h3>91/100</h3>
+              <h3>Not measured</h3>
             </div>
-
-            <span className="performance-good">
-              Excellent
-            </span>
+            <span className="performance-good">Connect analytics</span>
           </div>
-
-          <div className="performance-bar">
-            <div style={{ width: "91%" }}></div>
-          </div>
-
+          <p className="meta-counter" style={{ marginTop: 12 }}>No fake scores. Connect a performance/analytics provider to populate this section.</p>
         </div>
 
       </section>
@@ -300,6 +262,7 @@ function SEO({ siteId }) {
           <div>
             <h2>Keyword Analysis</h2>
             <p>Track and manage your target keywords.</p>
+            <p className="meta-counter" style={{ marginTop: 6 }}>Local demo tracking (not connected to search ranking data).</p>
           </div>
 
           <button
@@ -395,23 +358,17 @@ function SEO({ siteId }) {
         <div className="seo-audit-grid">
 
           {auditItems.map((item, index) => (
-
             <div className="seo-audit-item" key={index}>
-
-              {item.done ? (
+              {item.status === "done" ? (
                 <CheckCircle size={19} className="audit-done" />
               ) : (
-                <AlertCircle size={19} className="audit-pending" />
+                <AlertCircle size={19} className={item.status === "unknown" ? "audit-pending" : "audit-pending"} />
               )}
-
               <span>{item.name}</span>
-
-              <strong className={item.done ? "completed" : "pending"}>
-                {item.done ? "Completed" : "Pending"}
+              <strong className={item.status === "done" ? "completed" : "pending"}>
+                {item.status === "done" ? "Completed" : item.status === "unknown" ? "Not checked" : "Pending"}
               </strong>
-
             </div>
-
           ))}
 
         </div>
