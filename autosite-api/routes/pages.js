@@ -89,30 +89,41 @@ function renderPublishedPage(req, res, slug = null) {
 
   const rawSections = Array.isArray(currentPage.sections) ? currentPage.sections.filter((s) => s && typeof s === "object") : [];
   const hero = rawSections.find((s) => s.type === "hero");
-  const bodySections = rawSections.filter((s) => s.type !== "hero").map((section) => {
-    const isContact = section.type === "contact" || (currentPage.slug || "") === "contact";
-    const contactForm = isContact ? `
+  const contactFormMarkup = `
       <form class="contact-form" method="post" action="/public/sites/${encodeURIComponent(site.id)}/leads">
         <label>Name <input name="name" type="text" required maxlength="120"></label>
         <label>Email <input name="email" type="email" required maxlength="254"></label>
         <label>Phone <input name="phone" type="tel" maxlength="40"></label>
         <label>Message <textarea name="message" rows="3" maxlength="2000"></textarea></label>
+        <div class="hp-field" aria-hidden="true"><label>Leave blank <input name="website" type="text" tabindex="-1" autocomplete="off"></label></div>
         <button class="btn" type="submit">Send message</button>
-      </form>` : "";
-    return `
-      <section class="card">
+      </form>`;
+  const nonHeroSections = rawSections.filter((s) => s.type !== "hero");
+  const hasExplicitContactSection = nonHeroSections.some((s) => s.type === "contact");
+  const needsFallbackContactForm = !hasExplicitContactSection && (currentPage.slug || "") === "contact";
+  const bodySections = nonHeroSections.map((section) => `
+      <section class="card"${section.type === "contact" ? ' id="contact"' : ""}>
         <h2>${escapeHtml(section.title)}</h2>
-        <p>${escapeHtml(section.body)}</p>${contactForm}
-      </section>`;
-  }).join("");
+        <p>${escapeHtml(section.body)}</p>${section.type === "contact" ? contactFormMarkup : ""}
+      </section>`).join("") + (needsFallbackContactForm ? `
+      <section class="card" id="contact">
+        <h2>Contact</h2>
+        <p>Send us a message and we will get back to you soon.</p>${contactFormMarkup}
+      </section>` : "");
 
+  const contactPage = pages.find((p) => (p.slug || "") === "contact");
+  const ctaHref = (hasExplicitContactSection || needsFallbackContactForm)
+    ? "#contact"
+    : contactPage
+      ? `/published/${encodeURIComponent(site.id)}/${encodeURIComponent(contactPage.slug)}`
+      : "#content";
   const heroHtml = hero ? `
       <section class="hero">
         <div class="container hero-inner">
           <span class="eyebrow">${escapeHtml(site.name)}</span>
           <h1>${escapeHtml(hero.title || site.name)}</h1>
           <p>${escapeHtml(hero.body || site.description || "")}</p>
-          <a class="btn" href="#contact">${escapeHtml(hero.cta || "Get Started")}</a>
+          <a class="btn" href="${ctaHref}">${escapeHtml(hero.cta || "Get Started")}</a>
         </div>
       </section>` : `<div class="container page-title"><h1>${escapeHtml(currentPage.title || site.name)}</h1></div>`;
 
@@ -137,7 +148,7 @@ function renderPublishedPage(req, res, slug = null) {
     </header>
     <main>
       ${heroHtml}
-      <div id="contact" class="container sections">${bodySections}</div>
+      <div id="content" class="container sections">${bodySections}</div>
     </main>
     <footer class="site-footer">
       <div class="container">© ${new Date().getUTCFullYear()} ${escapeHtml(site.name)}. Powered by Autosite.</div>
@@ -179,6 +190,7 @@ main { flex: 1; }
 .contact-form label { display: grid; gap: 6px; font-size: .88rem; color: var(--muted); }
 .contact-form input, .contact-form textarea { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
 .contact-form .btn { background: var(--accent); color: #fff; width: fit-content; }
+.hp-field { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .site-footer { border-top: 1px solid var(--border); padding: 24px 0; color: var(--muted); font-size: .85rem; text-align: center; }
 `);
 });

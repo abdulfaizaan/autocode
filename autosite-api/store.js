@@ -19,7 +19,7 @@ import { config } from "./config.js";
 const rowToSite = (r) => r && ({ id: r.id, workspaceId: r.workspace_id, name: r.name, description: r.description, status: r.status, themeColor: r.theme_color, published: !!r.published, publishedAt: r.published_at });
 const rowToSiteWithCount = (r) => r && ({ ...rowToSite(r), pageCount: Number(r.page_count || 0) });
 const rowToPage = (r) => r && ({ id: r.id, siteId: r.site_id, workspaceId: r.workspace_id, slug: r.slug, title: r.title, themeColor: r.theme_color, sections: parseJson(r.sections_json, []), seo: parseJson(r.seo_json, {}) });
-const rowToJob = (r) => r && ({ id: r.id, workspaceId: r.workspace_id, status: r.status, step: r.step, totalSteps: r.total_steps, prompt: r.prompt, pages: parseJson(r.pages_json, []), addOns: parseJson(r.add_ons_json, []), siteId: r.site_id, pageId: r.page_id });
+const rowToJob = (r) => r && ({ id: r.id, workspaceId: r.workspace_id, status: r.status, step: r.step, totalSteps: r.total_steps, prompt: r.prompt, pages: parseJson(r.pages_json, []), addOns: parseJson(r.add_ons_json, []), siteId: r.site_id, pageId: r.page_id, errorMessage: r.error_message || null });
 const rowToVersion = (r) => r && ({ id: r.id, pageId: r.page_id, workspaceId: r.workspace_id, version: r.version, content: parseJson(r.content_json, null), createdAt: r.created_at });
 const rowToReport = (r) => r && ({ id: r.id, workspaceId: r.workspace_id, siteId: r.site_id, score: r.score, issues: parseJson(r.issues_json, []), createdAt: r.created_at });
 const rowToLead = (r) => r && ({ id: r.id, workspaceId: r.workspace_id, siteId: r.site_id, name: r.name, email: r.email, phone: r.phone || "", company: r.company || "", message: r.message || "", source: r.source, status: r.status, createdAt: r.created_at });
@@ -140,11 +140,12 @@ export const store = {
     const workspace = this.getWorkspace(workspaceId);
     const sites = this.getSites(workspaceId);
     const pages = db.prepare("SELECT * FROM pages WHERE workspace_id=?").all(workspaceId).map(rowToPage);
-    const leads = this.listLeads(workspaceId, { limit: 1000, offset: 0 }).items;
+    const pageVersions = db.prepare("SELECT * FROM page_versions WHERE workspace_id=? ORDER BY version DESC").all(workspaceId).map(rowToVersion);
+    const leads = db.prepare("SELECT * FROM leads WHERE workspace_id=? ORDER BY rowid DESC").all(workspaceId).map(rowToLead);
     const workflows = this.listWorkflows(workspaceId);
     const keywords = db.prepare("SELECT * FROM seo_keywords WHERE workspace_id=?").all(workspaceId).map(rowToKeyword);
-    const events = this.listEvents(workspaceId, { limit: 500 });
-    return { exportedAt: nowIso(), workspace, sites, pages, leads, workflows, keywords, events };
+    const events = db.prepare("SELECT id,type,workspace_id as workspaceId, site_id as siteId, created_at as createdAt FROM events WHERE workspace_id=? ORDER BY rowid DESC").all(workspaceId);
+    return { exportedAt: nowIso(), workspace, sites, pages, pageVersions, leads, workflows, keywords, events };
   },
   createSession(user, maxAgeMs = config.sessionMaxAgeMs) {
     const token = createSessionToken();
@@ -336,6 +337,17 @@ export const store = {
   listRunningJobs() {
     return db.prepare("SELECT * FROM generation_jobs WHERE status='running'").all().map(rowToJob);
   },
+  failJob(id, workspaceId, errorMessage) {
+    db.prepare("UPDATE generation_jobs SET status='failed', error_message=? WHERE id=? AND workspace_id=?").run(String(errorMessage || "Generation failed").slice(0, 500), id, workspaceId);
+    return this.getJob(id, workspaceId);
+  },
+  retryJob(id, workspaceId) {
+    const current = this.getJob(id, workspaceId);
+    if (!current) return null;
+    if (current.status === "done") return current;
+    db.prepare("UPDATE generation_jobs SET status='running', error_message=NULL WHERE id=? AND workspace_id=?").run(id, workspaceId);
+    return this.getJob(id, workspaceId);
+  },
   advanceJob(id, workspaceId, buildGeneratedSite) {
     return withTransaction(() => {
       const current = this.getJob(id, workspaceId);
@@ -376,7 +388,11 @@ export const store = {
     const where = clauses.join(" AND ");
     const total = db.prepare(`SELECT COUNT(*) c FROM leads WHERE ${where}`).get(...params).c;
     const items = db.prepare(`SELECT * FROM leads WHERE ${where} ORDER BY rowid DESC LIMIT ? OFFSET ?`).all(...params, limit, offset).map(rowToLead);
-    return { items, total };
+    const statusRows = db.prepare("SELECT status, COUNT(*) c FROM leads WHERE workspace_id=? GROUP BY status").all(workspaceId);
+    const counts = { New: 0, Qualified: 0, Converted: 0 };
+    for (const r of statusRows) counts[r.status] = Number(r.c || 0);
+    const workspaceTotal = counts.New + counts.Qualified + counts.Converted;
+    return { items, total, workspaceTotal, counts };
   },
   countLeads(workspaceId) {
     return db.prepare("SELECT COUNT(*) c FROM leads WHERE workspace_id=?").get(workspaceId).c;

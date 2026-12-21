@@ -38,26 +38,41 @@ leadsRouter.delete("/:leadId", (req, res) => {
   res.json({ ok: true });
 });
 
-// Public contact form endpoint for published sites (supports both JSON and form-urlencoded).
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function renderFormStatus(res, status, siteId, heading, message) {
+  res.setHeader("content-security-policy", "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  return res.status(status).type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(heading)}</title><link rel="stylesheet" href="/published/${encodeURIComponent(siteId)}/styles.css"></head><body><main class="container sections"><section class="card"><h1>${escapeHtml(heading)}</h1><p>${escapeHtml(message)}</p><a class="btn" href="/published/${encodeURIComponent(siteId)}">Back to site</a></section></main></body></html>`);
+}
+
+// Public contact form endpoint for published sites (supports JSON and form-urlencoded + honeypot spam protection).
 publicLeadsRouter.post(
   "/sites/:siteId/leads",
   publicFormLimiter.middleware((req) => req.ip || "unknown", "Too many submissions"),
   (req, res) => {
     const site = store.getPublishedSite(req.params.siteId);
     if (!site) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
+    const acceptsHtml = (req.get("accept") || "").includes("text/html") && !(req.get("content-type") || "").includes("json");
+
+    // Honeypot: real users leave hidden "website" field blank; bots fill it.
+    if (typeof req.body?.website === "string" && req.body.website.trim().length > 0) {
+      if (acceptsHtml) return renderFormStatus(res, 201, site.id, "Thank you!", "Your message has been received.");
+      return res.status(201).json({ ok: true });
+    }
+
     const parsed = validateLeadCreate({ ...(req.body || {}), source: "form" });
-    if (parsed.error) return res.status(400).json(errorResponse("VALIDATION", parsed.error));
+    if (parsed.error) {
+      if (acceptsHtml) return renderFormStatus(res, 400, site.id, "Please check your submission", parsed.error);
+      return res.status(400).json(errorResponse("VALIDATION", parsed.error));
+    }
+
     const lead = store.createLead({
       workspaceId: site.workspaceId,
       siteId: site.id,
       ...parsed.value,
       source: "form",
     });
-    const acceptsHtml = (req.get("accept") || "").includes("text/html") && !(req.get("content-type") || "").includes("json");
-    if (acceptsHtml) {
-      res.setHeader("content-security-policy", "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
-      return res.status(201).type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Message received</title><link rel="stylesheet" href="/published/${encodeURIComponent(site.id)}/styles.css"></head><body><main class="container"><section class="card"><h1>Thank you!</h1><p>Your message has been received.</p><a class="btn" href="/published/${encodeURIComponent(site.id)}">Back to site</a></section></main></body></html>`);
-    }
+    if (acceptsHtml) return renderFormStatus(res, 201, site.id, "Thank you!", "Your message has been received.");
     res.status(201).json({ ok: true, id: lead.id });
   }
 );

@@ -186,6 +186,15 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    version: 4,
+    up(conn) {
+      const jobCols = conn.prepare("PRAGMA table_info(generation_jobs)").all().map((c) => c.name);
+      if (!jobCols.includes("error_message")) {
+        conn.exec("ALTER TABLE generation_jobs ADD COLUMN error_message TEXT");
+      }
+    },
+  },
 ];
 
 function runMigrations(conn) {

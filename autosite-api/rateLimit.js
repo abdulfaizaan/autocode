@@ -15,6 +15,20 @@ export function createRateLimiter({ windowMs, max, maxKeys = 10_000 }) {
     }
   }
 
+  function isBlocked(key) {
+    const entry = buckets.get(key);
+    if (!entry) return { blocked: false, retryAfterSeconds: 0 };
+    const now = Date.now();
+    if (now >= entry.reset) {
+      buckets.delete(key);
+      return { blocked: false, retryAfterSeconds: 0 };
+    }
+    if (entry.count >= max) {
+      return { blocked: true, retryAfterSeconds: Math.max(1, Math.ceil((entry.reset - now) / 1000)) };
+    }
+    return { blocked: false, retryAfterSeconds: 0 };
+  }
+
   function check(key) {
     const now = Date.now();
     let entry = buckets.get(key);
@@ -22,7 +36,6 @@ export function createRateLimiter({ windowMs, max, maxKeys = 10_000 }) {
       evictIfNeeded(now);
       entry = { count: 0, reset: now + windowMs };
     } else {
-      // Refresh insertion order for lightweight LRU eviction.
       buckets.delete(key);
     }
     entry.count += 1;
@@ -30,6 +43,10 @@ export function createRateLimiter({ windowMs, max, maxKeys = 10_000 }) {
     const allowed = entry.count <= max;
     const retryAfterSeconds = Math.max(1, Math.ceil((entry.reset - now) / 1000));
     return { allowed, retryAfterSeconds, remaining: Math.max(0, max - entry.count) };
+  }
+
+  function resetKey(key) {
+    buckets.delete(key);
   }
 
   function middleware(keyFn, message = ERRORS.RATE_LIMITED) {
@@ -45,5 +62,5 @@ export function createRateLimiter({ windowMs, max, maxKeys = 10_000 }) {
     };
   }
 
-  return { check, middleware, clear: () => buckets.clear(), size: () => buckets.size };
+  return { isBlocked, check, resetKey, middleware, clear: () => buckets.clear(), size: () => buckets.size };
 }
