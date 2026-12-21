@@ -334,8 +334,11 @@ function App() {
     setActive("Editor");
   };
 
-  const viewGeneratedSite = (job) => {
-    if (job?.siteId) window.open(`/published/${job.siteId}`, "_blank", "noopener");
+  const viewGeneratedSite = async (job) => {
+    if (!job?.siteId) return;
+    try { await api.publish(job.siteId); } catch {}
+    window.open(`/published/${job.siteId}`, "_blank", "noopener");
+    loadDashboard();
   };
 
   const renderPage = () => {

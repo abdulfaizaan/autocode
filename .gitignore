@@ -1,3 +1,9 @@
 ﻿node_modules/
 autosite-api/node_modules/
-
+.worktrees/
+PRD AI-powered no-code website and automation platform (Autosite).docx
+autosite-api/data/*.db
+autosite-api/data/*.db-wal
+autosite-api/data/*.db-shm
+.env
+.env.*

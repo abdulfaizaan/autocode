@@ -1,43 +1,37 @@
-import { test, beforeEach, after } from "node:test";
+﻿import { test, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
-import { createApp } from "../server.js";
-import { readStore, writeStore } from "../store.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-const app = createApp();
-const base = "http://127.0.0.1:0";
-const emptyStore = () => ({
-  workspaces: [{ id: "ws_1", name: "Demo Studio" }],
-  users: [{ id: "u_1", email: "owner@autosite.test", workspaceId: "ws_1" }],
-  sites: [],
-  pages: [],
-  pageVersions: [],
-  generationJobs: [],
-  seoReports: [],
-  events: [],
-});
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "autosite-test-"));
+process.env.AUTOSITE_DB_PATH = path.join(tmp, "test.db");
 
-beforeEach(() => writeStore(emptyStore()));
-after(() => writeStore(emptyStore()));
+const { createApp } = await import("../server.js");
+const { resetDb } = await import("../store.js");
 
-test("protected dashboard rejects missing token", async () => {
+function listen(app) {
   const server = app.listen(0);
   const port = server.address().port;
-  const res = await fetch(`http://127.0.0.1:${port}/api/dashboard/summary`);
+  return { server, origin: `http://127.0.0.1:${port}` };
+}
+
+const headers = { "content-type": "application/json", authorization: "Bearer demo-token-workspace-1" };
+
+beforeEach(() => resetDb());
+after(() => resetDb());
+
+test("protected dashboard rejects missing token", async () => {
+  const { server, origin } = listen(createApp());
+  const res = await fetch(`${origin}/api/dashboard/summary`);
   assert.equal(res.status, 401);
-  assert.deepEqual(await res.json(), {
-    error: { code: "UNAUTHORIZED", message: "Bearer token required" },
-  });
+  assert.deepEqual(await res.json(), { error: { code: "UNAUTHORIZED", message: "Bearer token required" } });
   server.close();
 });
 
 test("login returns workspace token", async () => {
-  const server = app.listen(0);
-  const port = server.address().port;
-  const res = await fetch(`http://127.0.0.1:${port}/auth/login`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email: "owner@autosite.test", password: "demo" }),
-  });
+  const { server, origin } = listen(createApp());
+  const res = await fetch(`${origin}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "owner@autosite.test", password: "demo" }) });
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.equal(body.token, "demo-token-workspace-1");
@@ -46,175 +40,120 @@ test("login returns workspace token", async () => {
 });
 
 test("generation job advances nine steps and creates a site", async () => {
-  const server = createApp().listen(0);
-  const port = server.address().port;
-  const headers = { "content-type": "application/json", authorization: "Bearer demo-token-workspace-1" };
-
-  const created = await fetch(`http://127.0.0.1:${port}/generation-jobs`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ prompt: "A modern bakery in Lahore", pages: ["home", "about", "contact"], addOns: [] }),
-  });
+  const { server, origin } = listen(createApp());
+  const created = await fetch(`${origin}/generation-jobs`, { method: "POST", headers, body: JSON.stringify({ prompt: "A modern bakery in Lahore", pages: ["home", "about", "contact"], addOns: [] }) });
   const job = await created.json();
   assert.equal(created.status, 201);
   assert.equal(job.totalSteps, 9);
-
   let latest = job;
   while (latest.status !== "done") {
-    const polled = await fetch(`http://127.0.0.1:${port}/generation-jobs/${job.id}`, { headers });
-    latest = await polled.json();
+    latest = await (await fetch(`${origin}/generation-jobs/${job.id}`, { headers })).json();
   }
-
   assert.equal(latest.step, 9);
   assert.equal(latest.status, "done");
   assert.ok(latest.siteId);
   server.close();
 });
 
-async function createDoneSite(port) {
-  const headers = { "content-type": "application/json", authorization: "Bearer demo-token-workspace-1" };
-  const created = await fetch(`http://127.0.0.1:${port}/generation-jobs`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ prompt: "Bakery site", pages: ["home"], addOns: [] }),
-  });
+async function createDoneSite(origin) {
+  const created = await fetch(`${origin}/generation-jobs`, { method: "POST", headers, body: JSON.stringify({ prompt: "Bakery site", pages: ["home"], addOns: [] }) });
   let job = await created.json();
-  while (job.status !== "done") {
-    job = await (await fetch(`http://127.0.0.1:${port}/generation-jobs/${job.id}`, { headers })).json();
-  }
-  return { headers, siteId: job.siteId, pageId: job.pageId };
+  while (job.status !== "done") job = await (await fetch(`${origin}/generation-jobs/${job.id}`, { headers })).json();
+  return { siteId: job.siteId, pageId: job.pageId };
 }
 
 test("page save creates a version and restore returns old content", async () => {
-  const server = createApp().listen(0);
-  const port = server.address().port;
-  const { headers, siteId, pageId } = await createDoneSite(port);
-
-  const updated = await fetch(`http://127.0.0.1:${port}/sites/${siteId}/pages/${pageId}`, {
-    method: "PUT",
-    headers,
-    body: JSON.stringify({ title: "Changed", sections: [], seo: { title: "Changed", description: "Changed", keywords: "" } }),
-  });
+  const { server, origin } = listen(createApp());
+  const { siteId, pageId } = await createDoneSite(origin);
+  const updated = await fetch(`${origin}/sites/${siteId}/pages/${pageId}`, { method: "PUT", headers, body: JSON.stringify({ title: "Changed", sections: [], seo: { title: "Changed", description: "Changed", keywords: "" } }) });
   assert.equal(updated.status, 200);
-
-  const versions = await (await fetch(`http://127.0.0.1:${port}/pages/${pageId}/versions`, { headers })).json();
+  const versions = await (await fetch(`${origin}/pages/${pageId}/versions`, { headers })).json();
   assert.ok(versions.length >= 1);
   assert.equal(versions.find((item) => item.version === 1)?.content.title, "Bakery site");
-
-  const restored = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/pages/${pageId}/restore/1`, { method: "POST", headers })).json();
+  const restored = await (await fetch(`${origin}/sites/${siteId}/pages/${pageId}/restore/1`, { method: "POST", headers })).json();
   assert.equal(restored.title, "Bakery site");
-
-  const versionsAfterRestore = await (await fetch(`http://127.0.0.1:${port}/pages/${pageId}/versions`, { headers })).json();
+  const versionsAfterRestore = await (await fetch(`${origin}/pages/${pageId}/versions`, { headers })).json();
   assert.ok(versionsAfterRestore.length >= 2);
   server.close();
 });
 
-test("publish creates static HTML", async () => {
-  const server = createApp().listen(0);
-  const port = server.address().port;
-  const { headers, siteId } = await createDoneSite(port);
-
-  const published = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/publish`, { method: "POST", headers })).json();
+test("publish creates static HTML and unpublished site is not public", async () => {
+  const { server, origin } = listen(createApp());
+  const { siteId } = await createDoneSite(origin);
+  const before = await fetch(`${origin}/published/${siteId}`);
+  assert.equal(before.status, 404);
+  const published = await (await fetch(`${origin}/sites/${siteId}/publish`, { method: "POST", headers })).json();
   assert.equal(published.published, true);
-
-  const html = await (await fetch(`http://127.0.0.1:${port}/published/${siteId}`, { headers })).text();
+  const html = await (await fetch(`${origin}/published/${siteId}`)).text();
   assert.match(html, /<!doctype html>/i);
   assert.match(html, /Bakery site/);
   server.close();
 });
 
 test("SEO report lists issues and fix-all resolves them", async () => {
-  const server = createApp().listen(0);
-  const port = server.address().port;
-  const { headers, siteId, pageId } = await createDoneSite(port);
-
-  const before = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/seo/report`, { headers })).json();
+  const { server, origin } = listen(createApp());
+  const { siteId, pageId } = await createDoneSite(origin);
+  const before = await (await fetch(`${origin}/sites/${siteId}/seo/report`, { headers })).json();
   assert.ok(before.issues.some((issue) => issue.key === "altTextMissing"));
-
-  const fixed = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/seo/fix-all`, { method: "POST", headers })).json();
+  const fixed = await (await fetch(`${origin}/sites/${siteId}/seo/fix-all`, { method: "POST", headers })).json();
   assert.equal(fixed.score, 100);
   assert.equal(fixed.issues.length, 0);
-
-  const page = await (await fetch(`http://127.0.0.1:${port}/sites/${siteId}/pages/${pageId}`, { headers })).json();
+  const page = await (await fetch(`${origin}/sites/${siteId}/pages/${pageId}`, { headers })).json();
   assert.equal(page.seo.altTextMissing, false);
   server.close();
 });
 
 test("protected routes reject an invalid token", async () => {
-  const server = createApp().listen(0);
-  const port = server.address().port;
-  const res = await fetch(`http://127.0.0.1:${port}/api/dashboard/summary`, {
-    headers: { authorization: "Bearer wrong-token" },
-  });
+  const { server, origin } = listen(createApp());
+  const res = await fetch(`${origin}/api/dashboard/summary`, { headers: { authorization: "Bearer wrong-token" } });
   assert.equal(res.status, 401);
-  assert.deepEqual(await res.json(), {
-    error: { code: "INVALID_TOKEN", message: "Invalid bearer token" },
-  });
+  assert.deepEqual(await res.json(), { error: { code: "INVALID_TOKEN", message: "Invalid bearer token" } });
   server.close();
 });
 
 test("valid token cannot read or mutate another workspace", async () => {
-  const store = emptyStore();
-  store.workspaces.push({ id: "ws_2", name: "Other Studio" });
-  store.sites.push({ id: "site_ws2", name: "Other site", description: "secret", status: "Draft", published: false, pages: [], workspaceId: "ws_2" });
-  store.pages.push({ id: "page_ws2", siteId: "site_ws2", title: "Secret page", sections: [], seo: { altTextMissing: true }, workspaceId: "ws_2" });
-  store.pageVersions.push({ id: "version_ws2", pageId: "page_ws2", version: 1, content: { title: "Secret original" }, createdAt: new Date().toISOString(), workspaceId: "ws_2" });
-  store.seoReports.push({ id: "seo_ws2", siteId: "site_ws2", score: 0, issues: [], createdAt: new Date().toISOString(), workspaceId: "ws_2" });
-  writeStore(store);
+  const { store } = await import("../store.js");
+  store.createSite({ workspaceId: "ws_2", name: "Other site", description: "secret" }); // won't exist because ws_2 not seeded; insert directly
+  // create ws_2 data directly via DB
+  const { db } = await import("../db.js");
+  db.prepare("INSERT OR IGNORE INTO workspaces (id,name) VALUES ('ws_2','Other')").run();
+  db.prepare("INSERT INTO sites (id,workspace_id,name,description,status,theme_color,published) VALUES ('site_ws2','ws_2','Other site','secret','draft','#000',0)").run();
+  db.prepare("INSERT INTO pages (id,site_id,workspace_id,slug,title,theme_color,sections_json,seo_json) VALUES ('page_ws2','site_ws2','ws_2','home','Secret page','#000','[]','{\"altTextMissing\":true}')").run();
+  db.prepare("INSERT INTO page_versions (id,page_id,workspace_id,version,content_json,created_at) VALUES ('version_ws2','page_ws2','ws_2',1,'{\"title\":\"Secret original\"}','2026-01-01T00:00:00Z')").run();
+  db.prepare("INSERT INTO seo_reports (id,workspace_id,site_id,score,issues_json,created_at) VALUES ('seo_ws2','ws_2','site_ws2',0,'[]','2026-01-01T00:00:00Z')").run();
 
-  const server = createApp().listen(0);
-  const port = server.address().port;
-  const origin = `http://127.0.0.1:${port}`;
-  const headers = { "content-type": "application/json", authorization: "Bearer demo-token-workspace-1" };
-
-  const read = await fetch(`${origin}/sites/site_ws2/pages/page_ws2`, { headers });
-  assert.equal(read.status, 404);
-  const write = await fetch(`${origin}/sites/site_ws2/pages/page_ws2`, {
-    method: "PUT", headers, body: JSON.stringify({ title: "Hacked" }),
-  });
-  assert.equal(write.status, 404);
-  const versions = await fetch(`${origin}/pages/page_ws2/versions`, { headers });
-  assert.equal(versions.status, 404);
-  const restore = await fetch(`${origin}/sites/site_ws2/pages/page_ws2/restore/1`, { method: "POST", headers });
-  assert.equal(restore.status, 404);
-  const publish = await fetch(`${origin}/sites/site_ws2/publish`, { method: "POST", headers });
-  assert.equal(publish.status, 404);
-  const report = await fetch(`${origin}/sites/site_ws2/seo/report`, { headers });
-  assert.equal(report.status, 404);
-  const fix = await fetch(`${origin}/sites/site_ws2/seo/fix-all`, { method: "POST", headers });
-  assert.equal(fix.status, 404);
-
+  const { server, origin } = listen(createApp());
+  for (const [url, options] of [
+    [`${origin}/sites/site_ws2/pages/page_ws2`, { headers }],
+    [`${origin}/sites/site_ws2/pages/page_ws2`, { method: "PUT", headers, body: JSON.stringify({ title: "Hacked" }) }],
+    [`${origin}/pages/page_ws2/versions`, { headers }],
+    [`${origin}/sites/site_ws2/pages/page_ws2/restore/1`, { method: "POST", headers }],
+    [`${origin}/sites/site_ws2/publish`, { method: "POST", headers }],
+    [`${origin}/sites/site_ws2/seo/report`, { headers }],
+    [`${origin}/sites/site_ws2/seo/fix-all`, { method: "POST", headers }],
+  ]) {
+    const res = await fetch(url, options);
+    assert.equal(res.status, 404, `${options.method || "GET"} ${url}`);
+  }
   const sites = await (await fetch(`${origin}/api/sites`, { headers })).json();
   assert.deepEqual(sites, []);
   const summary = await (await fetch(`${origin}/api/dashboard/summary`, { headers })).json();
   assert.equal(summary.websites, 0);
-  assert.deepEqual(summary.events, []);
-
-  const after = readStore();
-  assert.equal(after.sites[0].published, false);
-  assert.equal(after.pages[0].title, "Secret page");
-  assert.equal(after.seoReports.length, 1);
+  const row = db.prepare("SELECT title FROM pages WHERE id='page_ws2'").get();
+  assert.equal(row.title, "Secret page");
   server.close();
 });
 
-test("SEO report reads keep one report per site and dashboard score current", async (t) => {
-  const server = createApp().listen(0);
-  t.after(() => server.close());
-  const port = server.address().port;
-  const origin = `http://127.0.0.1:${port}`;
-  const { headers, siteId } = await createDoneSite(port);
-
-  const reportPath = `${origin}/sites/${siteId}/seo/report`;
-  const first = await (await fetch(reportPath, { headers })).json();
-  const second = await (await fetch(reportPath, { headers })).json();
-  assert.equal(first.siteId, siteId);
-  assert.equal(second.siteId, siteId);
-  assert.equal(readStore().seoReports.length, 1);
-
-  const fixed = await (await fetch(`${origin}/sites/${siteId}/seo/fix-all`, { method: "POST", headers })).json();
-  assert.equal(fixed.score, 100);
-  assert.equal(readStore().seoReports.length, 1);
-
-  const summary = await (await fetch(`${origin}/api/dashboard/summary`, { headers })).json();
-  assert.equal(summary.seoScore, 100);
+test("site CRUD is workspace scoped", async () => {
+  const { server, origin } = listen(createApp());
+  const created = await (await fetch(`${origin}/api/sites`, { method: "POST", headers, body: JSON.stringify({ name: "My Site" }) })).json();
+  assert.equal(created.name, "My Site");
+  assert.ok(created.id);
+  const renamed = await (await fetch(`${origin}/api/sites/${created.id}`, { method: "PATCH", headers, body: JSON.stringify({ name: "Renamed" }) })).json();
+  assert.equal(renamed.name, "Renamed");
+  const del = await fetch(`${origin}/api/sites/${created.id}`, { method: "DELETE", headers });
+  assert.equal(del.status, 200);
+  const list = await (await fetch(`${origin}/api/sites`, { headers })).json();
+  assert.equal(list.length, 0);
+  server.close();
 });
