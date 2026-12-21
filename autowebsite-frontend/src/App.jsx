@@ -27,6 +27,7 @@ import Workflows from "./pages/Workflows";
 import SEO from "./pages/SEO";
 import Leads from "./pages/Leads";
 import Generate from "./pages/Generate";
+import Login from "./pages/Login";
 import { api } from "./lib/api";
 
 import "./App.css";
@@ -60,6 +61,8 @@ function App() {
   const [selectedSiteId, setSelectedSiteId] = useState(null);
   const [selectedPageId, setSelectedPageId] = useState(null);
   const [apiOffline, setApiOffline] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authChecking, setAuthChecking] = useState(true);
 
   const [websites, setWebsites] = useState([]);
 
@@ -111,9 +114,13 @@ function App() {
   };
 
   useEffect(() => {
-    loadDashboard();
     const syncPage = () => setActive(pageFromLocation());
     window.addEventListener("popstate", syncPage);
+    if (api.hasToken()) {
+      api.me().then(() => { setAuthenticated(true); loadDashboard(); }).catch(() => setAuthenticated(false)).finally(() => setAuthChecking(false));
+    } else {
+      setAuthChecking(false);
+    }
     return () => window.removeEventListener("popstate", syncPage);
   }, []);
 
@@ -417,6 +424,9 @@ function App() {
 
   // MAIN APP
 
+  if (authChecking) return <div className="login-page"><p className="meta-counter">Checking session…</p></div>;
+  if (!authenticated) return <Login onSuccess={() => { setAuthenticated(true); loadDashboard(); }} />;
+
   return (
     <div className="dashboard">
 
@@ -515,7 +525,7 @@ function App() {
               <Bell size={20} />
             </button>
 
-            <div className="profile">H</div>
+            <button className="profile" onClick={async () => { await api.logout(); setAuthenticated(false); }} title="Sign out">H</button>
           </div>
         </header>
 

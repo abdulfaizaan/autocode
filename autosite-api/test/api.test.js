@@ -50,6 +50,17 @@ test("login rejects wrong password", async () => {
   server.close();
 });
 
+test("me returns authenticated workspace", async () => {
+  const { server, origin } = listen(createApp());
+  const { status, headers } = await login(origin);
+  assert.equal(status, 200);
+  const res = await fetch(`${origin}/auth/me`, { headers });
+  const body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(body.workspaceId, "ws_1");
+  server.close();
+});
+
 test("logout invalidates session", async () => {
   const { server, origin } = listen(createApp());
   const { body, headers } = await login(origin);

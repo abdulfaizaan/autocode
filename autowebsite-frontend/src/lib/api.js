@@ -1,5 +1,4 @@
-const TOKEN_KEY = "autosite_token";
-const DEMO_CREDENTIALS = { email: "owner@autosite.test", password: "demo" };
+﻿const TOKEN_KEY = "autosite_token";
 
 let token = typeof localStorage === "undefined" ? null : localStorage.getItem(TOKEN_KEY);
 let loginPromise;
@@ -8,8 +7,14 @@ function authHeaders() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+function setToken(value) {
+  token = value;
+  if (typeof localStorage === "undefined") return;
+  if (value) localStorage.setItem(TOKEN_KEY, value);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
 async function request(path, options = {}) {
-  if (!token && path !== "/auth/login") await login();
   const response = await fetch(path, {
     ...options,
     headers: { ...authHeaders(), ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) },
@@ -18,25 +23,34 @@ async function request(path, options = {}) {
   const body = contentType.includes("json") ? await response.json() : await response.text();
   if (!response.ok) {
     const error = body?.error || { code: "REQUEST_FAILED", message: `Request failed (${response.status})` };
+    if (response.status === 401 && path !== "/auth/login") setToken(null);
     throw error;
   }
   return body;
 }
 
-async function login(credentials = DEMO_CREDENTIALS) {
+async function login(credentials) {
+  if (!credentials?.email || !credentials?.password) throw { code: "VALIDATION", message: "Email and password are required" };
   if (!loginPromise) {
     loginPromise = (async () => {
       const result = await request("/auth/login", { method: "POST", body: JSON.stringify(credentials) });
-      token = result.token;
-      if (typeof localStorage !== "undefined") localStorage.setItem(TOKEN_KEY, token);
+      setToken(result.token);
       return result;
     })().finally(() => { loginPromise = undefined; });
   }
   return loginPromise;
 }
 
+async function logout() {
+  try { await request("/auth/logout", { method: "POST" }); } catch {}
+  setToken(null);
+}
+
 export const api = {
+  hasToken: () => Boolean(token),
   login,
+  logout,
+  me: () => request("/auth/me"),
   summary: () => request("/api/dashboard/summary"),
   sites: () => request("/api/sites"),
   createSite: (payload) => request("/api/sites", { method: "POST", body: JSON.stringify(payload) }),

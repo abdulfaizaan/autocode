@@ -9,13 +9,30 @@ import { pagesRouter, pageVersionsRouter, publishedRouter } from "./routes/pages
 import { dashboardRouter, sitesRouter } from "./routes/dashboard.js";
 import { seoRouter } from "./routes/seo.js";
 
+// ponytail: in-memory global per-IP limiter for single-node MVP; replace with shared store when scaled horizontally.
+const globalAttempts = new Map();
+function globalRateLimit(req, res, next) {
+  if (req.path === "/health") return next();
+  const key = req.ip || "unknown";
+  const now = Date.now();
+  const entry = globalAttempts.get(key) || { count: 0, reset: now + 60_000 };
+  if (now > entry.reset) { entry.count = 0; entry.reset = now + 60_000; }
+  entry.count += 1;
+  globalAttempts.set(key, entry);
+  if (entry.count > 600) return res.status(429).json({ error: { code: "RATE_LIMITED", message: "Too many requests" } });
+  next();
+}
+
 export function createApp() {
   const app = express();
   app.disable("x-powered-by");
+  app.use(globalRateLimit);
   const corsOrigin = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((s) => s.trim()).filter(Boolean) : true;
   app.use((req, res, next) => {
     const id = req.get("x-request-id") || randomUUID();
     req.requestId = id;
+    const started = Date.now();
+    res.on("finish", () => console.log(JSON.stringify({ requestId: id, method: req.method, path: req.path, status: res.statusCode, ms: Date.now() - started })));
     res.setHeader("x-request-id", id);
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("x-frame-options", "DENY");

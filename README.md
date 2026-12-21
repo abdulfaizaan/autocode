@@ -49,6 +49,6 @@ docker run --rm -p 4000:4000 -e CORS_ORIGIN=http://localhost:5173 -v autosite-da
 
 ## Notes
 
-- Auth is session-token based (demo user seeded on first DB init). The frontend currently auto-logs in for demo use.
+- Auth is session-token based (demo user seeded on first DB init). The frontend uses a real sign-in screen; bearer token is kept in `localStorage` (no cookies, so no CSRF surface; move to HttpOnly cookies + CSRF if XSS hardening is required).
 - Published sites are served at `/published/:siteId` only after publish.
 - Generation progress is advanced via `POST /generation-jobs/:id/advance` (read-only status via GET).

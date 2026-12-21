@@ -1,6 +1,7 @@
 ﻿import { Router } from "express";
 import { ERRORS, errorResponse } from "../contracts.js";
 import { store } from "../store.js";
+import { requireAuth } from "../middleware/auth.js";
 
 export const authRouter = Router();
 
@@ -28,7 +29,11 @@ authRouter.post("/login", rateLimit, (req, res) => {
   }
   const session = store.createSession(user);
   const workspace = store.getWorkspace(user.workspaceId);
-  return res.json({ token: session.token, workspace });
+  return res.json({ token: session.token, workspace, expiresAt: session.expiresAt });
+});
+
+authRouter.get("/me", requireAuth, (req, res) => {
+  res.json({ userId: req.userId, workspaceId: req.workspaceId });
 });
 
 authRouter.post("/logout", (req, res) => {
