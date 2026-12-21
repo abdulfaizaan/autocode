@@ -1,22 +1,23 @@
-﻿# Autosite
+# Autosite
 
 AI-powered no-code website builder (frontend + API).
 
 ## Structure
 
-- `autowebsite-frontend/` — Vite/React app
-- `autosite-api/` — Express API (Node, SQLite via `node:sqlite`)
+- `autowebsite-frontend/` — Vite/React SPA + Nginx reverse proxy config
+- `autosite-api/` — Express 5 API (Node 24, SQLite via `node:sqlite`)
+- `docker-compose.yml` — Same-origin stack (Nginx SPA proxy + API + persistent SQLite volume)
 
 ## Local development
 
 ### API
 ```bash
 cd autosite-api
-cp .env.example .env   # optional
+cp .env.example .env   # optional in dev
 npm install
 npm run dev
 ```
-API runs on `http://localhost:4000` (health: `/health`).
+API runs on `http://localhost:4000` (health: `/health`, verifies SQLite connectivity).
 
 ### Frontend
 ```bash
@@ -24,7 +25,7 @@ cd autowebsite-frontend
 npm install
 npm run dev
 ```
-Frontend runs on `http://localhost:5173` and proxies `/api`, `/auth`, `/sites`, `/pages`, `/generation-jobs`, `/published` to the API.
+Frontend runs on `http://localhost:5173` and proxies `/api`, `/auth`, `/sites`, `/pages`, `/generation-jobs`, `/published` to the API on the same origin.
 
 ## Tests / checks
 ```bash
@@ -35,29 +36,29 @@ node scripts/self-check.js
 
 See `autosite-api/.env.example`.
 
-- `PORT` — API port (default 4000)
-- `CORS_ORIGIN` — allowed origin(s), comma-separated
-- `AUTOSITE_DB_PATH` — SQLite DB path (default `autosite-api/data/autosite.db`)
-- `AUTOSITE_DEMO_PASSWORD` — password for the seeded demo user
+| Variable | Dev/Test Default | Production Rule |
+|---|---|---|
+| `NODE_ENV` | `development` | `production` enables strict checks, `Secure` cookies, and HSTS |
+| `PORT` | `4000` | Positive integer |
+| `PUBLIC_ORIGIN` | `http://localhost:5173` | **Required**, must begin with `https://`, no path/trailing slash |
+| `AUTOSITE_DB_PATH` | `./data/autosite.db` | Persistent writable SQLite path |
+| `AUTOSITE_OWNER_PASSWORD` | `demo` | **Required**, at least 16 chars and not `demo` |
 
-## Docker (API)
+Startup fails fast before listening if production config is missing or invalid.
+
+## Same-origin Docker deployment
+
 ```bash
-cd autosite-api
-docker build -t autosite-api .
-docker run --rm -p 4000:4000 -e CORS_ORIGIN=http://localhost:5173 -v autosite-data:/app/data autosite-api
+export PUBLIC_ORIGIN=https://app.example.com
+export AUTOSITE_OWNER_PASSWORD='<strong-random-password-16+>'
+docker compose up --build -d
 ```
 
-## Production config
+Place a TLS terminator (Caddy, Traefik, cloud load balancer, or host Nginx) in front of port `8080` so HTTPS matches `PUBLIC_ORIGIN`.
 
-Set these for a production API process:
+## Backups (SQLite)
 
-- `CORS_ORIGIN=https://app.example.com` — do not leave unset (unset allows any origin in development).
-- `AUTOSITE_DEMO_PASSWORD=<strong-password>` — password for the seeded demo account; replace with real user provisioning before public use.
-- `AUTOSITE_DB_PATH=/app/data/autosite.db` — mount `/app/data` as a persistent volume (Docker example above).
-
-### Backups (SQLite)
-
-With a single API process stopped or idle, copy the DB and WAL files together:
+With the API stopped or idle, copy the DB and WAL files together:
 
 ```bash
 cp /app/data/autosite.db /backups/autosite-$(date +%F).db
@@ -67,9 +68,10 @@ cp /app/data/autosite.db-shm /backups/autosite-$(date +%F).db-shm 2>/dev/null ||
 
 Restore by stopping the API, replacing `autosite.db` (and removing stale `-wal`/`-shm` files), then restarting. Verify with `GET /health` and a login.
 
-## Notes
+## Auth & security model
 
-- Auth is session-token based (demo user seeded on first DB init). The frontend uses a real sign-in screen; bearer token is kept in `localStorage` (no cookies, so no CSRF surface; move to HttpOnly cookies + CSRF if XSS hardening is required).
-- Published sites are served at `/published/:siteId` only after publish.
-- Generation progress is advanced via `POST /generation-jobs/:id/advance` (read-only status via GET).
+- Sessions use an opaque 256-bit token stored hashed (SHA-256) in SQLite and delivered via an `HttpOnly`, `SameSite=Strict` (`Secure` in production) cookie named `autosite_session`.
+- No session token is exposed in JSON responses or readable by browser JavaScript.
+- State-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) verify the `Origin` header matches `PUBLIC_ORIGIN` when present (`403` on mismatch).
+- Note: upgrading from earlier `localStorage` bearer-token builds requires a one-time re-login.
 - CI runs API/frontend tests, lint, build, and dependency audits.

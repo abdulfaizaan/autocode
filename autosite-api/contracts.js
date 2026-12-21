@@ -3,8 +3,11 @@ export const ERRORS = {
   INVALID_TOKEN: "Invalid session",
   VALIDATION: "Request validation failed",
   INVALID_CREDENTIALS: "Invalid email or password",
+  CONFLICT: "Resource already exists",
   FORBIDDEN: "Origin not allowed",
   RATE_LIMITED: "Too many requests",
+  PAYLOAD_TOO_LARGE: "Request body is too large",
+  SERVICE_UNAVAILABLE: "Service unavailable",
   INTERNAL: "Internal server error",
   NOT_FOUND: "Resource not found",
 };

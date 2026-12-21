@@ -1,7 +1,6 @@
-﻿node_modules
-data/*.db
-data/*.db-wal
-data/*.db-shm
+node_modules
+data
+data/*
 .env
 .env.*
 !.env.example

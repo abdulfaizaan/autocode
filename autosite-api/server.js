@@ -1,5 +1,4 @@
-﻿import express from "express";
-import cors from "cors";
+import express from "express";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { authRouter } from "./routes/auth.js";
@@ -8,65 +7,159 @@ import { generationRouter } from "./routes/generation.js";
 import { pagesRouter, pageVersionsRouter, publishedRouter } from "./routes/pages.js";
 import { dashboardRouter, sitesRouter } from "./routes/dashboard.js";
 import { seoRouter } from "./routes/seo.js";
+import { leadsRouter, publicLeadsRouter } from "./routes/leads.js";
+import { workflowsRouter } from "./routes/workflows.js";
+import { config } from "./config.js";
+import { ERRORS, errorResponse } from "./contracts.js";
+import { createRateLimiter } from "./rateLimit.js";
+import { store } from "./store.js";
+import { resumeRunningJobs, stopAllJobWorkers } from "./generationWorker.js";
 
-// ponytail: in-memory global per-IP limiter for single-node MVP; replace with shared store when scaled horizontally.
-const globalAttempts = new Map();
-function globalRateLimit(req, res, next) {
+// ponytail: bounded in-memory global per-IP limiter for single-node MVP; replace with shared store when scaled horizontally.
+const globalLimiter = createRateLimiter({ windowMs: 60_000, max: 600, maxKeys: 10_000 });
+const globalRateLimit = (req, res, next) => {
   if (req.path === "/health") return next();
-  const key = req.ip || "unknown";
-  const now = Date.now();
-  const entry = globalAttempts.get(key) || { count: 0, reset: now + 60_000 };
-  if (now > entry.reset) { entry.count = 0; entry.reset = now + 60_000; }
-  entry.count += 1;
-  globalAttempts.set(key, entry);
-  if (entry.count > 600) return res.status(429).json({ error: { code: "RATE_LIMITED", message: "Too many requests" } });
-  next();
-}
+  return globalLimiter.middleware((r) => r.ip || "unknown", ERRORS.RATE_LIMITED)(req, res, next);
+};
 
-export function createApp() {
+const MUTATIONS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SESSION_PRUNE_INTERVAL_MS = 15 * 60 * 1000;
+
+export function createApp(appConfig = config) {
   const app = express();
+  const startedAt = Date.now();
+  const metrics = { requestsTotal: 0, errors5xx: 0, rateLimited429: 0 };
+
+  app.locals.appConfig = appConfig;
+  app.set("trust proxy", 1);
   app.disable("x-powered-by");
-  app.use(globalRateLimit);
-  const corsOrigin = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((s) => s.trim()).filter(Boolean) : true;
+
+  // Request-ID, baseline security headers, and structured access logging run BEFORE rate limiting.
   app.use((req, res, next) => {
-    const id = req.get("x-request-id") || randomUUID();
+    const requested = req.get("x-request-id");
+    const id = requested && requested.length <= 64 && REQUEST_ID.test(requested) ? requested : randomUUID();
     req.requestId = id;
     const started = Date.now();
-    res.on("finish", () => console.log(JSON.stringify({ requestId: id, method: req.method, path: req.path, status: res.statusCode, ms: Date.now() - started })));
+    res.on("finish", () => {
+      metrics.requestsTotal += 1;
+      if (res.statusCode >= 500) metrics.errors5xx += 1;
+      if (res.statusCode === 429) metrics.rateLimited429 += 1;
+      console.log(JSON.stringify({
+        requestId: id,
+        method: req.method,
+        path: req.originalUrl.split("?")[0],
+        status: res.statusCode,
+        ms: Date.now() - started,
+      }));
+    });
     res.setHeader("x-request-id", id);
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("x-frame-options", "DENY");
     res.setHeader("referrer-policy", "no-referrer");
+    res.setHeader("content-security-policy", "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    res.setHeader("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=()");
+    if (appConfig.isProduction) res.setHeader("strict-transport-security", "max-age=31536000; includeSubDomains");
     next();
   });
-  app.use(cors({ origin: corsOrigin }));
+
+  app.use(globalRateLimit);
+
+  app.use((req, res, next) => {
+    if (MUTATIONS.has(req.method) && !req.originalUrl.startsWith("/public/")) {
+      const origin = req.get("origin");
+      if (origin && origin !== appConfig.publicOrigin) {
+        return res.status(403).json(errorResponse("FORBIDDEN", ERRORS.FORBIDDEN));
+      }
+    }
+    next();
+  });
+
   app.use(express.json({ limit: "256kb" }));
-  app.get("/health", (_req, res) => res.json({ ok: true }));
+  app.use("/public", express.urlencoded({ extended: false, limit: "32kb" }));
+
+  app.get("/health", (_req, res) => {
+    const dbOk = store.checkHealth();
+    if (!dbOk) return res.status(503).json(errorResponse("SERVICE_UNAVAILABLE", ERRORS.SERVICE_UNAVAILABLE));
+    res.json({ ok: true, db: "ok" });
+  });
+
+  app.get("/api/ops/metrics", requireAuth, (_req, res) => {
+    res.json({
+      uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+      requestsTotal: metrics.requestsTotal,
+      errors5xx: metrics.errors5xx,
+      rateLimited429: metrics.rateLimited429,
+      activeSessions: store.countActiveSessions(),
+      dbOk: store.checkHealth(),
+    });
+  });
+
   app.use("/auth", authRouter);
+  app.use("/public", publicLeadsRouter);
   app.use("/generation-jobs", requireAuth, generationRouter);
   app.use("/api/dashboard", requireAuth, dashboardRouter);
   app.use("/api/sites", requireAuth, sitesRouter);
+  app.use("/api/leads", requireAuth, leadsRouter);
+  app.use("/api/workflows", requireAuth, workflowsRouter);
   app.use("/sites", requireAuth, pagesRouter);
   app.use("/pages", requireAuth, pageVersionsRouter);
   app.use("/sites", requireAuth, seoRouter);
   app.use("/published", publishedRouter);
+
   app.use((_req, res) => {
-    res.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
+    res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
   });
-  app.use((err, _req, res, _next) => {
+
+  app.use((err, req, res, _next) => {
     if (err?.type === "entity.parse.failed") {
-      return res.status(400).json({ error: { code: "VALIDATION", message: "Invalid JSON" } });
+      return res.status(400).json(errorResponse("VALIDATION", ERRORS.VALIDATION));
     }
-    console.error(err);
-    res.status(500).json({ error: { code: "INTERNAL", message: "Internal server error" } });
+    if (err?.type === "entity.too.large") {
+      return res.status(413).json(errorResponse("PAYLOAD_TOO_LARGE", ERRORS.PAYLOAD_TOO_LARGE));
+    }
+    console.error(JSON.stringify({
+      level: "error",
+      requestId: req?.requestId || null,
+      message: err?.message || "Unhandled error",
+      stack: appConfig.isProduction ? undefined : err?.stack,
+    }));
+    res.status(500).json(errorResponse("INTERNAL", ERRORS.INTERNAL));
   });
   return app;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const port = Number(process.env.PORT || 4000);
-  const server = createApp().listen(port, () => console.log(`Autosite API on http://localhost:${port}`));
-  const shutdown = () => server.close(() => process.exit(0));
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
+  store.pruneExpiredSessions();
+  resumeRunningJobs();
+  const pruneTimer = setInterval(() => store.pruneExpiredSessions(), SESSION_PRUNE_INTERVAL_MS);
+  pruneTimer.unref();
+
+  const server = createApp(config).listen(config.port, () => {
+    console.log(JSON.stringify({ level: "info", message: `Autosite API listening on port ${config.port}`, nodeEnv: config.nodeEnv }));
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    clearInterval(pruneTimer);
+    stopAllJobWorkers();
+    console.log(JSON.stringify({ level: "info", message: `Shutting down on ${signal}` }));
+    const forceTimer = setTimeout(() => process.exit(1), 10_000);
+    forceTimer.unref();
+    server.close(() => {
+      store.close();
+      process.exit(0);
+    });
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("unhandledRejection", (reason) => {
+    console.error(JSON.stringify({ level: "error", message: "Unhandled rejection", reason: String(reason) }));
+  });
+  process.on("uncaughtException", (err) => {
+    console.error(JSON.stringify({ level: "fatal", message: err?.message || "Uncaught exception", stack: err?.stack }));
+    shutdown("uncaughtException");
+  });
 }

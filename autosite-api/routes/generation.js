@@ -1,26 +1,25 @@
-﻿import { Router } from "express";
-import { ERRORS, errorResponse, GENERATION_STEPS } from "../contracts.js";
+import { Router } from "express";
+import { ERRORS, errorResponse } from "../contracts.js";
 import { store } from "../store.js";
 import { buildGeneratedSite } from "../ai-service-stub.js";
+import { validateJobCreate } from "../validation.js";
+import { scheduleJobWorker } from "../generationWorker.js";
 
 export const generationRouter = Router();
 
 generationRouter.post("/", (req, res) => {
-  const { prompt, pages, addOns } = req.body || {};
-  if (typeof prompt !== "string" || !prompt.trim()) {
-    return res.status(400).json(errorResponse("VALIDATION", "Prompt is required"));
-  }
-  if (prompt.trim().length > 2000) {
-    return res.status(400).json(errorResponse("VALIDATION", "Prompt is too long"));
-  }
-  const safePages = Array.isArray(pages) ? pages.filter((p) => typeof p === "string").slice(0, 20) : [];
-  const safeAddOns = Array.isArray(addOns) ? addOns.filter((a) => typeof a === "string").slice(0, 20) : [];
+  const parsed = validateJobCreate(req.body);
+  if (parsed.error) return res.status(400).json(errorResponse("VALIDATION", parsed.error));
   const job = store.createJob({
     workspaceId: req.workspaceId,
-    prompt: prompt.trim(),
-    pages: safePages,
-    addOns: safeAddOns,
+    prompt: parsed.value.prompt,
+    pages: parsed.value.pages,
+    addOns: parsed.value.addOns,
   });
+  // Opt-in server-side background execution unless client passes manualAdvance: true (useful for deterministic step tests).
+  if (req.body?.manualAdvance !== true) {
+    scheduleJobWorker(job.id, req.workspaceId);
+  }
   res.status(201).json(job);
 });
 

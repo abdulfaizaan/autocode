@@ -10,6 +10,7 @@ export default defineConfig({
     proxy: {
       "/auth": apiTarget,
       "/api": apiTarget,
+      "/public": apiTarget,
       "/generation-jobs": apiTarget,
       "/sites": apiTarget,
       "/pages": apiTarget,
