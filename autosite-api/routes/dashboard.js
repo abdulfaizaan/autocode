@@ -30,7 +30,7 @@ sitesRouter.get("/", (req, res) => {
 
 sitesRouter.post("/", (req, res) => {
   const name = String(req.body?.name || "").trim();
-  if (!name) return res.status(400).json(errorResponse("VALIDATION", "Name is required"));
+  if (!name || name.length > 120) return res.status(400).json(errorResponse("VALIDATION", "Name is required"));
   const site = store.createSite({ workspaceId: req.workspaceId, name, description: name });
   const page = store.createPage({
     siteId: site.id, workspaceId: req.workspaceId, slug: "home", title: name, themeColor: "#7658ed",
@@ -45,6 +45,9 @@ sitesRouter.post("/", (req, res) => {
 });
 
 sitesRouter.patch("/:siteId", (req, res) => {
+  if (req.body?.name !== undefined && (typeof req.body.name !== "string" || !req.body.name.trim() || req.body.name.trim().length > 120)) {
+    return res.status(400).json(errorResponse("VALIDATION", "Name is invalid"));
+  }
   const site = store.updateSite(req.params.siteId, req.workspaceId, req.body || {});
   if (!site) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
   res.json(siteRow(site, req.workspaceId));

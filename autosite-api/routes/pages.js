@@ -23,6 +23,18 @@ pagesRouter.put("/:siteId/pages/:pageId", (req, res) => {
   const site = store.getSite(req.params.siteId, req.workspaceId);
   if (!site) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
   const { title, sections, seo, themeColor } = req.body || {};
+  if (title !== undefined && (typeof title !== "string" || title.length > 200)) {
+    return res.status(400).json(errorResponse("VALIDATION", "Invalid title"));
+  }
+  if (sections !== undefined && (!Array.isArray(sections) || sections.length > 50)) {
+    return res.status(400).json(errorResponse("VALIDATION", "Invalid sections"));
+  }
+  if (seo !== undefined && (typeof seo !== "object" || seo === null || Array.isArray(seo))) {
+    return res.status(400).json(errorResponse("VALIDATION", "Invalid seo"));
+  }
+  if (themeColor !== undefined && (typeof themeColor !== "string" || themeColor.length > 32)) {
+    return res.status(400).json(errorResponse("VALIDATION", "Invalid themeColor"));
+  }
   const saved = store.savePage(site.id, req.params.pageId, req.workspaceId, {
     ...(title !== undefined ? { title } : {}),
     ...(sections !== undefined ? { sections } : {}),

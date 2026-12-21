@@ -10,11 +10,16 @@ generationRouter.post("/", (req, res) => {
   if (typeof prompt !== "string" || !prompt.trim()) {
     return res.status(400).json(errorResponse("VALIDATION", "Prompt is required"));
   }
+  if (prompt.trim().length > 2000) {
+    return res.status(400).json(errorResponse("VALIDATION", "Prompt is too long"));
+  }
+  const safePages = Array.isArray(pages) ? pages.filter((p) => typeof p === "string").slice(0, 20) : [];
+  const safeAddOns = Array.isArray(addOns) ? addOns.filter((a) => typeof a === "string").slice(0, 20) : [];
   const job = store.createJob({
     workspaceId: req.workspaceId,
     prompt: prompt.trim(),
-    pages: Array.isArray(pages) ? pages : [],
-    addOns: Array.isArray(addOns) ? addOns : [],
+    pages: safePages,
+    addOns: safeAddOns,
   });
   res.status(201).json(job);
 });
