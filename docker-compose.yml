@@ -1,0 +1,24 @@
+services:
+  api:
+    build: ./autosite-api
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      AUTOSITE_DB_PATH: /app/data/autosite.db
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN to your https:// origin}
+      AUTOSITE_OWNER_PASSWORD: ${AUTOSITE_OWNER_PASSWORD:?Set AUTOSITE_OWNER_PASSWORD (min 16 chars)}
+    volumes:
+      - autosite-data:/app/data
+    restart: unless-stopped
+
+  web:
+    build: ./autowebsite-frontend
+    ports:
+      - "8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  autosite-data:

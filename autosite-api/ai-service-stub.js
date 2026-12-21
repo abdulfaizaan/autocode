@@ -1,15 +1,12 @@
 export function buildGeneratedSite(prompt, pageNames) {
   const name = prompt.length > 32 ? `${prompt.slice(0, 32)}...` : prompt;
-  const now = Date.now();
   return {
-    id: `site_${now}`,
     name,
     description: prompt,
     status: "draft",
     themeColor: "#7658ed",
     published: false,
-    pages: (pageNames.length ? pageNames : ["home", "about", "contact"]).map((slug, index) => ({
-      id: `page_${now}_${index}`,
+    pages: (pageNames.length ? pageNames : ["home", "about", "contact"]).map((slug) => ({
       slug,
       title: slug === "home" ? name : slug.replace(/^./, (c) => c.toUpperCase()),
       sections: [

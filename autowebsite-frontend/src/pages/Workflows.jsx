@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-
+import { useCallback, useEffect, useState } from "react";
 import {
   Workflow,
   Plus,
@@ -9,326 +8,255 @@ import {
   Trash2,
   Clock,
   Zap,
-  Mail,
-  Users,
-  Globe,
   CheckCircle,
   Activity,
   X,
 } from "lucide-react";
+import { api } from "../lib/api";
 
-const WF_KEY = "autosite_workflows";
-const ICONS = { Mail, Users, Globe, Workflow };
-const DEFAULT_WORKFLOWS = [
-  { id: 1, name: "Welcome New Visitors", description: "Send a welcome message to new website visitors.", category: "Marketing", status: "Active", runs: 128, iconName: "Mail" },
-  { id: 2, name: "New Lead Notification", description: "Get notified whenever a new lead is generated.", category: "Leads", status: "Active", runs: 86, iconName: "Users" },
-  { id: 3, name: "Website Backup", description: "Schedule regular website backup reminders.", category: "Website", status: "Paused", runs: 24, iconName: "Globe" },
-];
-
-function iconFor(workflow) {
-  return ICONS[workflow.iconName] || (workflow.category === "Marketing" ? Mail : workflow.category === "Leads" ? Users : workflow.category === "Website" ? Globe : Workflow);
-}
-
-function Workflows() {
-  const [workflows, setWorkflows] = useState(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(WF_KEY));
-      if (!Array.isArray(raw)) return DEFAULT_WORKFLOWS;
-      return raw.map((w) => ({ ...w, iconName: w.iconName || "Workflow" }));
-    } catch { return DEFAULT_WORKFLOWS; }
-  });
-  useEffect(() => { localStorage.setItem(WF_KEY, JSON.stringify(workflows)); }, [workflows]);
-
+function Workflows({ onRefresh = () => {} }) {
+  const [workflows, setWorkflows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [showModal, setShowModal] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
+  const [triggerType, setTriggerType] = useState("lead.created");
 
-  // CREATE WORKFLOW
+  const loadWorkflows = useCallback((signal) => {
+    return api.getWorkflows({ signal })
+      .then((list) => {
+        setWorkflows(Array.isArray(list) ? list : []);
+        setError("");
+      })
+      .catch((err) => {
+        if (err?.code !== "ABORTED") setError(err.message || "Could not load workflows");
+      })
+      .finally(() => setLoading(false));
+  }, []);
 
-  const createWorkflow = () => {
-    if (!newName.trim()) return;
+  useEffect(() => {
+    const controller = new AbortController();
+    loadWorkflows(controller.signal);
+    return () => controller.abort();
+  }, [loadWorkflows]);
 
-    const newWorkflow = {
-      id: Date.now(),
-      name: newName,
-      description: newDescription || "Your new automation workflow.",
-      category: "Custom",
-      status: "Paused",
-      runs: 0,
-      iconName: "Workflow",
+  useEffect(() => {
+    if (!showModal && !deleteTarget) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") { setShowModal(false); setDeleteTarget(null); }
     };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showModal, deleteTarget]);
 
-    setWorkflows((previous) => [
-      ...previous,
-      newWorkflow,
-    ]);
-
-    setNewName("");
-    setNewDescription("");
-    setShowModal(false);
+  const createWorkflow = async (e) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    setBusy("create");
+    setError("");
+    try {
+      await api.createWorkflow({
+        name: newName.trim(),
+        description: newDescription.trim() || "Automation workflow.",
+        triggerType,
+      });
+      setNewName("");
+      setNewDescription("");
+      setShowModal(false);
+      await loadWorkflows();
+      onRefresh();
+    } catch (err) {
+      setError(err.message || "Could not create workflow");
+    } finally {
+      setBusy("");
+    }
   };
 
-  // TOGGLE WORKFLOW
-
-  const toggleWorkflow = (id) => {
-    setWorkflows((previous) =>
-      previous.map((workflow) =>
-        workflow.id === id
-          ? {
-              ...workflow,
-              status:
-                workflow.status === "Active"
-                  ? "Paused"
-                  : "Active",
-            }
-          : workflow
-      )
-    );
+  const toggleWorkflow = async (workflow) => {
+    setBusy(workflow.id);
+    setError("");
+    try {
+      const nextStatus = workflow.status === "Active" ? "Paused" : "Active";
+      const updated = await api.updateWorkflow(workflow.id, { status: nextStatus });
+      setWorkflows((prev) => prev.map((w) => (w.id === workflow.id ? updated : w)));
+      onRefresh();
+    } catch (err) {
+      setError(err.message || "Could not update workflow");
+    } finally {
+      setBusy("");
+    }
   };
 
-  // DELETE WORKFLOW
-
-  const deleteWorkflow = (id) => {
-    if (!window.confirm("Delete this workflow?")) return;
-
-    setWorkflows((previous) =>
-      previous.filter((workflow) => workflow.id !== id)
-    );
+  const runNow = async (workflow) => {
+    setBusy(workflow.id);
+    setError("");
+    try {
+      const updated = await api.runWorkflow(workflow.id);
+      setWorkflows((prev) => prev.map((w) => (w.id === workflow.id ? updated : w)));
+      onRefresh();
+    } catch (err) {
+      setError(err.message || "Could not run workflow");
+    } finally {
+      setBusy("");
+    }
   };
 
-  // SEARCH
+  const confirmDelete = async () => {
+    const target = deleteTarget;
+    setDeleteTarget(null);
+    if (!target) return;
+    setBusy(target.id);
+    setError("");
+    try {
+      await api.deleteWorkflow(target.id);
+      await loadWorkflows();
+      onRefresh();
+    } catch (err) {
+      setError(err.message || "Could not delete workflow");
+    } finally {
+      setBusy("");
+    }
+  };
 
-  const filteredWorkflows = workflows.filter(
-    (workflow) =>
-      workflow.name.toLowerCase().includes(search.toLowerCase())
+  const filteredWorkflows = workflows.filter((workflow) =>
+    (workflow.name || "").toLowerCase().includes(search.toLowerCase())
   );
-
-  const activeCount = workflows.filter(
-    (workflow) => workflow.status === "Active"
-  ).length;
-
-  const totalRuns = workflows.reduce(
-    (total, workflow) => total + workflow.runs,
-    0
-  );
+  const activeCount = workflows.filter((workflow) => workflow.status === "Active").length;
+  const totalRuns = workflows.reduce((total, workflow) => total + (workflow.runs || 0), 0);
 
   return (
     <div className="workflow-page">
-
-      {/* HEADER */}
-
       <div className="workflow-header">
-
         <div>
           <span className="eyebrow">
-            <Zap size={15} />
+            <Zap size={15} aria-hidden="true" />
             AUTOMATION CENTER
           </span>
-
           <h1>Workflow Automation</h1>
-
-          <p>
-            Automate repetitive tasks and manage your workflows.
-          </p>
-          <p className="meta-counter" style={{ marginTop: 8 }}>Demo workflows stored locally in this browser. No real automations run yet.</p>
+          <p>Active workflows run automatically when leads are captured or sites are published.</p>
         </div>
-
-        <button
-          className="create-workflow-btn"
-          onClick={() => setShowModal(true)}
-        >
-          <Plus size={18} />
+        <button type="button" className="create-workflow-btn" onClick={() => setShowModal(true)}>
+          <Plus size={18} aria-hidden="true" />
           Create Workflow
         </button>
-
       </div>
 
-      {/* STATISTICS */}
+      {error && <p className="meta-counter login-error" role="alert" style={{ marginBottom: 14 }}>{error}</p>}
 
       <div className="workflow-stats">
-
-        <div className="workflow-stat-card">
-          <Activity size={22} />
-          <span>Total Workflows</span>
-          <h2>{workflows.length}</h2>
-        </div>
-
-        <div className="workflow-stat-card">
-          <CheckCircle size={22} />
-          <span>Active Workflows</span>
-          <h2>{activeCount}</h2>
-        </div>
-
-        <div className="workflow-stat-card">
-          <Zap size={22} />
-          <span>Demo Runs</span>
-          <h2>{totalRuns}</h2>
-        </div>
-
-        <div className="workflow-stat-card">
-          <Clock size={22} />
-          <span>Paused Workflows</span>
-          <h2>{workflows.length - activeCount}</h2>
-        </div>
-
+        <div className="workflow-stat-card"><Activity size={22} aria-hidden="true" /><span>Total Workflows</span><h2>{workflows.length}</h2></div>
+        <div className="workflow-stat-card"><CheckCircle size={22} aria-hidden="true" /><span>Active Workflows</span><h2>{activeCount}</h2></div>
+        <div className="workflow-stat-card"><Zap size={22} aria-hidden="true" /><span>Total Runs</span><h2>{totalRuns}</h2></div>
+        <div className="workflow-stat-card"><Clock size={22} aria-hidden="true" /><span>Paused Workflows</span><h2>{workflows.length - activeCount}</h2></div>
       </div>
-
-      {/* SEARCH */}
 
       <div className="workflow-toolbar">
-
         <h2>Your Workflows</h2>
-
         <div className="workflow-search">
-          <Search size={18} />
-
-          <input
-            placeholder="Search workflows..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <Search size={18} aria-hidden="true" />
+          <input aria-label="Search workflows" placeholder="Search workflows..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-
       </div>
-
-      {/* WORKFLOW LIST */}
 
       <div className="workflow-grid">
-
-        {filteredWorkflows.map((workflow) => {
-          const Icon = iconFor(workflow);
-
-          return (
-            <div
-              className="workflow-card"
-              key={workflow.id}
-            >
-
-              <div className="workflow-card-top">
-
-                <div className="workflow-icon">
-                  <Icon size={23} />
-                </div>
-
-                <span
-                  className={
-                    workflow.status === "Active"
-                      ? "workflow-active"
-                      : "workflow-paused"
-                  }
-                >
-                  {workflow.status}
-                </span>
-
-              </div>
-
-              <h3>{workflow.name}</h3>
-
-              <p>{workflow.description}</p>
-
-              <div className="workflow-meta">
-                <span>{workflow.category}</span>
-                <span>{workflow.runs} Runs</span>
-              </div>
-
-              <div className="workflow-card-actions">
-
-                <button
-                  className="workflow-run-btn"
-                  onClick={() => toggleWorkflow(workflow.id)}
-                >
-                  {workflow.status === "Active" ? (
-                    <>
-                      <Pause size={16} />
-                      Pause
-                    </>
-                  ) : (
-                    <>
-                      <Play size={16} />
-                      Activate
-                    </>
-                  )}
-                </button>
-
-                <button
-                  className="workflow-delete-btn"
-                  onClick={() => deleteWorkflow(workflow.id)}
-                  title="Delete workflow"
-                >
-                  <Trash2 size={17} />
-                </button>
-
-              </div>
-
+        {filteredWorkflows.map((workflow) => (
+          <div className="workflow-card" key={workflow.id}>
+            <div className="workflow-card-top">
+              <div className="workflow-icon"><Workflow size={23} aria-hidden="true" /></div>
+              <span className={workflow.status === "Active" ? "workflow-active" : "workflow-paused"}>{workflow.status}</span>
             </div>
-          );
-        })}
-
+            <h3>{workflow.name}</h3>
+            <p>{workflow.description}</p>
+            <div className="workflow-meta">
+              <span>{workflow.triggerType}</span>
+              <span>{workflow.runs} Runs</span>
+            </div>
+            <div className="workflow-card-actions">
+              <button type="button" className="workflow-run-btn" disabled={busy === workflow.id} onClick={() => toggleWorkflow(workflow)}>
+                {workflow.status === "Active" ? (<><Pause size={16} aria-hidden="true" />Pause</>) : (<><Play size={16} aria-hidden="true" />Activate</>)}
+              </button>
+              <button type="button" className="edit-btn" disabled={busy === workflow.id} onClick={() => runNow(workflow)}>
+                <Zap size={15} aria-hidden="true" />Run
+              </button>
+              <button
+                type="button"
+                className="workflow-delete-btn"
+                disabled={busy === workflow.id}
+                onClick={() => setDeleteTarget(workflow)}
+                title="Delete workflow"
+                aria-label={`Delete workflow ${workflow.name}`}
+              >
+                <Trash2 size={17} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ))}
       </div>
 
-      {filteredWorkflows.length === 0 && (
+      {!loading && filteredWorkflows.length === 0 && (
         <div className="workflow-empty">
-          <Workflow size={40} />
-          <h3>No workflows found</h3>
-          <p>Try another search or create a workflow.</p>
+          <Workflow size={40} aria-hidden="true" />
+          <h3>No workflows yet</h3>
+          <p>Create a workflow triggered on lead capture or site publish.</p>
         </div>
       )}
-
-      {/* CREATE WORKFLOW MODAL */}
 
       {showModal && (
-
-        <div className="workflow-modal-overlay">
-
-          <div className="workflow-modal">
-
+        <div className="workflow-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setShowModal(false); }}>
+          <div className="workflow-modal" role="dialog" aria-modal="true" aria-labelledby="create-workflow-heading">
             <div className="workflow-modal-header">
-
               <div>
-                <h2>Create Workflow</h2>
-                <p>Create your automation workflow.</p>
+                <h2 id="create-workflow-heading">Create Workflow</h2>
+                <p>Create a persisted automation workflow.</p>
               </div>
-
-              <button onClick={() => setShowModal(false)}>
-                <X size={20} />
+              <button type="button" aria-label="Close modal" onClick={() => setShowModal(false)}>
+                <X size={20} aria-hidden="true" />
               </button>
-
             </div>
+            <form onSubmit={createWorkflow}>
+              <label htmlFor="workflow-name">Workflow Name</label>
+              <input id="workflow-name" type="text" placeholder="Notify on new lead" value={newName} onChange={(e) => setNewName(e.target.value)} required />
 
-            <label>Workflow Name</label>
+              <label htmlFor="workflow-trigger">Trigger Event</label>
+              <select id="workflow-trigger" className="page-selector" style={{ width: "100%", marginBottom: 14 }} value={triggerType} onChange={(e) => setTriggerType(e.target.value)}>
+                <option value="lead.created">lead.created (When a new lead arrives)</option>
+                <option value="site.published">site.published (When a site is published)</option>
+                <option value="manual">manual (Run manually)</option>
+              </select>
 
-            <input
-              type="text"
-              placeholder="Enter workflow name"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
+              <label htmlFor="workflow-desc">Description</label>
+              <textarea id="workflow-desc" placeholder="Describe your workflow..." value={newDescription} onChange={(e) => setNewDescription(e.target.value)} />
 
-            <label>Description</label>
-
-            <textarea
-              placeholder="Describe your workflow..."
-              value={newDescription}
-              onChange={(e) =>
-                setNewDescription(e.target.value)
-              }
-            />
-
-            <button
-              className="create-workflow-btn modal-create-btn"
-              onClick={createWorkflow}
-            >
-              <Plus size={17} />
-              Create Workflow
-            </button>
-
+              <button type="submit" className="create-workflow-btn modal-create-btn" disabled={busy === "create"}>
+                <Plus size={17} aria-hidden="true" />
+                {busy === "create" ? "Creating…" : "Create Workflow"}
+              </button>
+            </form>
           </div>
-
         </div>
-
       )}
 
+      {deleteTarget && (
+        <div className="workflow-modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setDeleteTarget(null); }}>
+          <div className="workflow-modal" role="dialog" aria-modal="true" aria-labelledby="delete-workflow-heading">
+            <div className="workflow-modal-header">
+              <div>
+                <h2 id="delete-workflow-heading">Delete Workflow</h2>
+                <p>Permanently delete <strong>{deleteTarget.name}</strong>?</p>
+              </div>
+              <button type="button" aria-label="Close modal" onClick={() => setDeleteTarget(null)}><X size={20} aria-hidden="true" /></button>
+            </div>
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 18 }}>
+              <button type="button" className="edit-btn" onClick={() => setDeleteTarget(null)}>Cancel</button>
+              <button type="button" className="delete-danger-btn" onClick={confirmDelete}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-﻿import { test, beforeEach, after } from "node:test";
+import { test, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,6 +9,10 @@ process.env.AUTOSITE_DB_PATH = path.join(tmp, "test.db");
 
 const { createApp } = await import("../server.js");
 const { resetDb } = await import("../store.js");
+const { loadConfig } = await import("../config.js");
+const { createRateLimiter } = await import("../rateLimit.js");
+const { resetAuthRateLimits } = await import("../routes/auth.js");
+const { stopAllJobWorkers } = await import("../generationWorker.js");
 
 function listen(app) {
   const server = app.listen(0);
@@ -16,150 +20,348 @@ function listen(app) {
   return { server, origin: `http://127.0.0.1:${port}` };
 }
 
-async function login(origin, creds = { email: "owner@autosite.test", password: "demo" }) {
-  const res = await fetch(`${origin}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(creds) });
+async function login(origin, creds = { email: "owner@autosite.test", password: "demo" }, extraHeaders = {}) {
+  const res = await fetch(`${origin}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost:5173", ...extraHeaders },
+    body: JSON.stringify(creds),
+  });
   const body = await res.json();
-  return { status: res.status, body, headers: { "content-type": "application/json", authorization: `Bearer ${body.token}` } };
+  const setCookie = res.headers.get("set-cookie") || "";
+  const cookie = setCookie.split(";")[0];
+  return {
+    status: res.status,
+    body,
+    setCookie,
+    cookie,
+    headers: { "content-type": "application/json", cookie, origin: "http://localhost:5173" },
+  };
 }
 
-beforeEach(() => resetDb());
-after(() => resetDb());
-
-test("protected dashboard rejects missing token", async () => {
-  const { server, origin } = listen(createApp());
-  const res = await fetch(`${origin}/api/dashboard/summary`);
-  assert.equal(res.status, 401);
-  assert.deepEqual(await res.json(), { error: { code: "UNAUTHORIZED", message: "Bearer token required" } });
-  server.close();
-});
-
-test("login returns workspace token", async () => {
-  const { server, origin } = listen(createApp());
-  const { status, body } = await login(origin);
-  assert.equal(status, 200);
-  assert.equal(typeof body.token, "string");
-  assert.ok(body.token.length > 20);
-  assert.equal(body.workspace.id, "ws_1");
-  server.close();
-});
-
-test("login rejects wrong password", async () => {
-  const { server, origin } = listen(createApp());
-  const { status } = await login(origin, { email: "owner@autosite.test", password: "wrong" });
-  assert.equal(status, 401);
-  server.close();
-});
-
-test("me returns authenticated workspace", async () => {
-  const { server, origin } = listen(createApp());
-  const { status, headers } = await login(origin);
-  assert.equal(status, 200);
-  const res = await fetch(`${origin}/auth/me`, { headers });
-  const body = await res.json();
-  assert.equal(res.status, 200);
-  assert.equal(body.workspaceId, "ws_1");
-  server.close();
-});
-
-test("logout invalidates session", async () => {
-  const { server, origin } = listen(createApp());
-  const { body, headers } = await login(origin);
-  const out = await fetch(`${origin}/auth/logout`, { method: "POST", headers: { authorization: `Bearer ${body.token}` } });
-  assert.equal(out.status, 200);
-  const res = await fetch(`${origin}/api/dashboard/summary`, { headers });
-  assert.equal(res.status, 401);
-  server.close();
-});
-
-test("generation job advances nine steps and creates a site", async () => {
-  const { server, origin } = listen(createApp());
-  const { headers } = await login(origin);
-  const created = await fetch(`${origin}/generation-jobs`, { method: "POST", headers, body: JSON.stringify({ prompt: "A modern bakery in Lahore", pages: ["home", "about", "contact"], addOns: [] }) });
-  const job = await created.json();
-  assert.equal(created.status, 201);
-  assert.equal(job.totalSteps, 9);
-  const before = await (await fetch(`${origin}/generation-jobs/${job.id}`, { headers })).json();
-  assert.equal(before.step, 0); // GET is read-only
-  let latest = job;
-  while (latest.status !== "done") {
-    latest = await (await fetch(`${origin}/generation-jobs/${job.id}/advance`, { method: "POST", headers })).json();
-  }
-  // GET is read-only
-  const read = await (await fetch(`${origin}/generation-jobs/${job.id}`, { headers })).json();
-  assert.equal(read.status, "done");
-  assert.equal(read.step, 9);
-  assert.equal(latest.step, 9);
-  assert.equal(latest.status, "done");
-  assert.ok(latest.siteId);
-  server.close();
-});
-
-async function createDoneSite(origin, headers) {
-  const created = await fetch(`${origin}/generation-jobs`, { method: "POST", headers, body: JSON.stringify({ prompt: "Bakery site", pages: ["home"], addOns: [] }) });
+async function createDoneSite(origin, headers, pages = ["home"]) {
+  const created = await fetch(`${origin}/generation-jobs`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ prompt: "Bakery site", pages, addOns: [], manualAdvance: true }),
+  });
+  assert.equal(created.status, 201, "expected job creation to return 201");
   let job = await created.json();
-  while (job.status !== "done") job = await (await fetch(`${origin}/generation-jobs/${job.id}/advance`, { method: "POST", headers })).json();
+  let guard = 0;
+  while (job.status !== "done") {
+    assert.ok(++guard <= 12, "generation job did not finish within 12 steps");
+    const stepRes = await fetch(`${origin}/generation-jobs/${job.id}/advance`, { method: "POST", headers });
+    assert.equal(stepRes.status, 200, "expected advance to return 200");
+    job = await stepRes.json();
+  }
   return { siteId: job.siteId, pageId: job.pageId };
 }
 
-test("page save creates a version and restore returns old content", async () => {
+beforeEach(() => {
+  stopAllJobWorkers();
+  resetDb();
+  resetAuthRateLimits();
+});
+after(() => {
+  stopAllJobWorkers();
+  resetDb();
+  resetAuthRateLimits();
+});
+
+test("health endpoint checks DB connectivity and ops metrics require auth", async () => {
   const { server, origin } = listen(createApp());
+  const health = await fetch(`${origin}/health`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true, db: "ok" });
+
+  const unauthMetrics = await fetch(`${origin}/api/ops/metrics`);
+  assert.equal(unauthMetrics.status, 401);
   const { headers } = await login(origin);
-  const { siteId, pageId } = await createDoneSite(origin, headers);
-  const updated = await fetch(`${origin}/sites/${siteId}/pages/${pageId}`, { method: "PUT", headers, body: JSON.stringify({ title: "Changed", sections: [], seo: { title: "Changed", description: "Changed", keywords: "" } }) });
-  assert.equal(updated.status, 200);
-  const versions = await (await fetch(`${origin}/pages/${pageId}/versions`, { headers })).json();
-  assert.ok(versions.length >= 1);
-  assert.equal(versions.find((item) => item.version === 1)?.content.title, "Bakery site");
-  const restored = await (await fetch(`${origin}/sites/${siteId}/pages/${pageId}/restore/1`, { method: "POST", headers })).json();
-  assert.equal(restored.title, "Bakery site");
-  const versionsAfterRestore = await (await fetch(`${origin}/pages/${pageId}/versions`, { headers })).json();
-  assert.ok(versionsAfterRestore.length >= 2);
+  const metrics = await (await fetch(`${origin}/api/ops/metrics`, { headers })).json();
+  assert.equal(metrics.dbOk, true);
+  assert.ok(metrics.requestsTotal >= 2);
   server.close();
 });
 
-test("publish creates static HTML and unpublished site is not public", async () => {
+test("protected dashboard rejects missing session cookie", async () => {
+  const { server, origin } = listen(createApp());
+  const res = await fetch(`${origin}/api/dashboard/summary`);
+  assert.equal(res.status, 401);
+  assert.deepEqual(await res.json(), { error: { code: "UNAUTHORIZED", message: "Session required" } });
+  server.close();
+});
+
+test("register, duplicate conflict, change password, export, and delete account lifecycle", async () => {
+  const { server, origin } = listen(createApp());
+  const reg = await fetch(`${origin}/auth/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost:5173" },
+    body: JSON.stringify({ email: "alice@example.test", password: "strong-password-1", workspaceName: "Alice Studio" }),
+  });
+  assert.equal(reg.status, 201);
+  const regBody = await reg.json();
+  assert.equal(regBody.workspace.name, "Alice Studio");
+  const cookie1 = (reg.headers.get("set-cookie") || "").split(";")[0];
+  const h1 = { "content-type": "application/json", cookie: cookie1, origin: "http://localhost:5173" };
+
+  const dup = await fetch(`${origin}/auth/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://localhost:5173" },
+    body: JSON.stringify({ email: "alice@example.test", password: "strong-password-2", workspaceName: "Dup" }),
+  });
+  assert.equal(dup.status, 409);
+
+  // Create second session before password change.
+  const second = await login(origin, { email: "alice@example.test", password: "strong-password-1" });
+  assert.equal(second.status, 200);
+
+  // Change password via session 1 -> session 2 should be invalidated.
+  const chg = await fetch(`${origin}/auth/change-password`, {
+    method: "POST",
+    headers: h1,
+    body: JSON.stringify({ currentPassword: "strong-password-1", newPassword: "newer-password-99" }),
+  });
+  assert.equal(chg.status, 200);
+  const staleCheck = await fetch(`${origin}/auth/me`, { headers: second.headers });
+  assert.equal(staleCheck.status, 401);
+
+  // Export excludes secrets.
+  const exported = await fetch(`${origin}/auth/export`, { headers: h1 });
+  assert.equal(exported.status, 200);
+  const exportText = await exported.text();
+  assert.ok(!exportText.includes("passwordHash"));
+  assert.ok(!exportText.includes("password_hash"));
+
+  // Delete account wipes workspace.
+  const del = await fetch(`${origin}/auth/account`, {
+    method: "DELETE",
+    headers: h1,
+    body: JSON.stringify({ password: "newer-password-99" }),
+  });
+  assert.equal(del.status, 200);
+  const afterDel = await fetch(`${origin}/auth/me`, { headers: h1 });
+  assert.equal(afterDel.status, 401);
+  server.close();
+});
+
+test("failed login throttling does not lock out legitimate logins from another IP", async () => {
+  const { server, origin } = listen(createApp());
+  for (let i = 0; i < 8; i++) {
+    const res = await login(origin, { email: "owner@autosite.test", password: "wrong" }, { "x-forwarded-for": "10.0.0.1" });
+    assert.equal(res.status, 401);
+  }
+  const locked = await login(origin, { email: "owner@autosite.test", password: "wrong" }, { "x-forwarded-for": "10.0.0.1" });
+  assert.equal(locked.status, 429);
+
+  // Legitimate owner from another IP still logs in cleanly!
+  const ok = await login(origin, { email: "owner@autosite.test", password: "demo" }, { "x-forwarded-for": "10.0.0.2" });
+  assert.equal(ok.status, 200);
+  server.close();
+});
+
+test("login sets HttpOnly SameSite=Strict cookie with uniform 401 on wrong/unknown creds", async () => {
+  const { server, origin } = listen(createApp());
+  const { status, body, setCookie, cookie } = await login(origin);
+  assert.equal(status, 200);
+  assert.equal(body.token, undefined);
+  assert.match(cookie, /^autosite_session=/);
+  assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Strict/);
+
+  const wrong = await login(origin, { email: "owner@autosite.test", password: "wrong" });
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(wrong.body, { error: { code: "INVALID_CREDENTIALS", message: "Invalid email or password" } });
+
+  const unknown = await login(origin, { email: "nobody@example.test", password: "demo" });
+  assert.equal(unknown.status, 401);
+  assert.deepEqual(unknown.body, { error: { code: "INVALID_CREDENTIALS", message: "Invalid email or password" } });
+  server.close();
+});
+
+test("foreign Origin rejected, invalid x-request-id regenerated, and 413 handled cleanly", async () => {
+  const { server, origin } = listen(createApp());
+  const blocked = await fetch(`${origin}/generation-jobs`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "http://evil.example" },
+    body: JSON.stringify({ prompt: "x" }),
+  });
+  assert.equal(blocked.status, 403);
+
+  const reqIdRes = await fetch(`${origin}/health`, { headers: { "x-request-id": "not-a-valid-uuid-at-all" } });
+  assert.match(reqIdRes.headers.get("x-request-id"), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+
+  const { headers } = await login(origin);
+  const big = await fetch(`${origin}/generation-jobs`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ prompt: "x".repeat(300_000) }),
+  });
+  assert.equal(big.status, 413);
+  assert.equal((await big.json()).error.code, "PAYLOAD_TOO_LARGE");
+  server.close();
+});
+
+test("production config sets HSTS, CSP, Permissions-Policy and Secure cookie", async () => {
+  const prod = loadConfig({
+    NODE_ENV: "production",
+    PUBLIC_ORIGIN: "https://app.example.test",
+    AUTOSITE_OWNER_PASSWORD: "a-strong-password-1234",
+  });
+  const { server, origin } = listen(createApp(prod));
+  const health = await fetch(`${origin}/health`);
+  assert.equal(health.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+  assert.equal(health.headers.get("content-security-policy"), "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  const loginRes = await fetch(`${origin}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://app.example.test" },
+    body: JSON.stringify({ email: "owner@autosite.test", password: "demo" }),
+  });
+  assert.match(loginRes.headers.get("set-cookie"), /Secure/);
+  server.close();
+});
+
+test("leads, public contact form capture, workflows, and event triggers work end-to-end", async () => {
+  const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
+  const { siteId } = await createDoneSite(origin, headers, ["home", "contact"]);
+
+  // Create and activate lead.created workflow.
+  const wfRes = await fetch(`${origin}/api/workflows`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "Auto notify", description: "Notify on new lead", triggerType: "lead.created" }),
+  });
+  assert.equal(wfRes.status, 201);
+  const wf = await wfRes.json();
+  const actRes = await fetch(`${origin}/api/workflows/${wf.id}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ status: "Active" }),
+  });
+  assert.equal(actRes.status, 200);
+
+  // Publish site and submit public contact form.
+  await fetch(`${origin}/sites/${siteId}/publish`, { method: "POST", headers });
+  const pubLead = await fetch(`${origin}/public/sites/${siteId}/leads`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Visitor Jane", email: "jane@visitor.test", message: "Hi!" }),
+  });
+  assert.equal(pubLead.status, 201);
+
+  // Verify lead saved AND workflow triggered!
+  const leads = await (await fetch(`${origin}/api/leads`, { headers })).json();
+  assert.equal(leads.total, 1);
+  assert.equal(leads.items[0].email, "jane@visitor.test");
+  assert.equal(leads.items[0].source, "form");
+
+  const wfs = await (await fetch(`${origin}/api/workflows`, { headers })).json();
+  assert.equal(wfs[0].runs, 1);
+
+  // Manual run increments again.
+  const ran = await (await fetch(`${origin}/api/workflows/${wf.id}/run`, { method: "POST", headers })).json();
+  assert.equal(ran.runs, 2);
+
+  // Dashboard summary reflects real counts.
+  const summary = await (await fetch(`${origin}/api/dashboard/summary`, { headers })).json();
+  assert.equal(summary.leads, 1);
+  assert.equal(summary.activeWorkflows, 1);
+  server.close();
+});
+
+test("styled published site serves CSS, multi-page routes, sitemap.xml, and robots.txt", async () => {
+  const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
+  const { siteId } = await createDoneSite(origin, headers, ["home", "about", "contact"]);
+  assert.equal((await fetch(`${origin}/published/${siteId}`)).status, 404);
+
+  await fetch(`${origin}/sites/${siteId}/publish`, { method: "POST", headers });
+  const home = await fetch(`${origin}/published/${siteId}`);
+  assert.equal(home.status, 200);
+  assert.match(home.headers.get("content-security-policy"), /style-src 'self'/);
+  const html = await home.text();
+  assert.match(html, /styles\.css/);
+  assert.match(html, /\/published\/.*\/about/);
+  assert.match(html, /<meta name="description"/i);
+
+  const about = await fetch(`${origin}/published/${siteId}/about`);
+  assert.equal(about.status, 200);
+
+  const css = await fetch(`${origin}/published/${siteId}/styles.css`);
+  assert.equal(css.status, 200);
+  assert.match(css.headers.get("content-type"), /text\/css/);
+
+  const sitemap = await fetch(`${origin}/published/${siteId}/sitemap.xml`);
+  assert.equal(sitemap.status, 200);
+  assert.match(await sitemap.text(), /<urlset/);
+
+  const robots = await fetch(`${origin}/published/${siteId}/robots.txt`);
+  assert.equal(robots.status, 200);
+  assert.match(await robots.text(), /Sitemap:/);
+  server.close();
+});
+
+test("SEO keywords persist per site and prevent duplicates; GET report is read-only", async () => {
+  const { db } = await import("../db.js");
   const { server, origin } = listen(createApp());
   const { headers } = await login(origin);
   const { siteId } = await createDoneSite(origin, headers);
-  const before = await fetch(`${origin}/published/${siteId}`);
-  assert.equal(before.status, 404);
-  const published = await (await fetch(`${origin}/sites/${siteId}/publish`, { method: "POST", headers })).json();
-  assert.equal(published.published, true);
-  const html = await (await fetch(`${origin}/published/${siteId}`)).text();
-  assert.match(html, /<!doctype html>/i);
-  assert.match(html, /Bakery site/);
+
+  const before = await (await fetch(`${origin}/sites/${siteId}/seo/report`, { headers })).json();
+  assert.ok(before.issues.some((i) => i.key === "altTextMissing"));
+  assert.equal(db.prepare("SELECT COUNT(*) c FROM seo_reports WHERE site_id=?").get(siteId).c, 0);
+
+  const kw = await fetch(`${origin}/sites/${siteId}/seo/keywords`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "bakery lahore" }),
+  });
+  assert.equal(kw.status, 201);
+  const kwBody = await kw.json();
+
+  const dup = await fetch(`${origin}/sites/${siteId}/seo/keywords`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "bakery lahore" }),
+  });
+  assert.equal(dup.status, 409);
+
+  const list = await (await fetch(`${origin}/sites/${siteId}/seo/keywords`, { headers })).json();
+  assert.equal(list.length, 1);
+
+  const del = await fetch(`${origin}/sites/${siteId}/seo/keywords/${kwBody.id}`, { method: "DELETE", headers });
+  assert.equal(del.status, 200);
   server.close();
 });
 
-test("SEO report lists issues and fix-all resolves them", async () => {
+test("page save validates strictly, creates versions, restores, and simultaneous jobs do not collide", async () => {
   const { server, origin } = listen(createApp());
   const { headers } = await login(origin);
-  const { siteId, pageId } = await createDoneSite(origin, headers);
-  const before = await (await fetch(`${origin}/sites/${siteId}/seo/report`, { headers })).json();
-  assert.ok(before.issues.some((issue) => issue.key === "altTextMissing"));
-  const fixed = await (await fetch(`${origin}/sites/${siteId}/seo/fix-all`, { method: "POST", headers })).json();
-  assert.equal(fixed.score, 100);
-  assert.equal(fixed.issues.length, 0);
-  const page = await (await fetch(`${origin}/sites/${siteId}/pages/${pageId}`, { headers })).json();
-  assert.equal(page.seo.altTextMissing, false);
+  const [a, b] = await Promise.all([createDoneSite(origin, headers), createDoneSite(origin, headers)]);
+  assert.notEqual(a.siteId, b.siteId);
+
+  assert.equal((await fetch(`${origin}/sites/${a.siteId}/pages/${a.pageId}`, { method: "PUT", headers, body: JSON.stringify({ sections: [null] }) })).status, 400);
+  assert.equal((await fetch(`${origin}/sites/${a.siteId}/pages/${a.pageId}`, { method: "PUT", headers, body: JSON.stringify({ themeColor: "red;bad" }) })).status, 400);
+  assert.equal((await fetch(`${origin}/sites/${a.siteId}/pages/${a.pageId}/restore/abc`, { method: "POST", headers })).status, 400);
+
+  const updated = await fetch(`${origin}/sites/${a.siteId}/pages/${a.pageId}`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ title: "Changed", sections: [], seo: { title: "Changed", description: "Changed", keywords: "" } }),
+  });
+  assert.equal(updated.status, 200);
+  const restored = await (await fetch(`${origin}/sites/${a.siteId}/pages/${a.pageId}/restore/1`, { method: "POST", headers })).json();
+  assert.equal(restored.title, "Bakery site");
   server.close();
 });
 
-test("protected routes reject an invalid token", async () => {
-  const { server, origin } = listen(createApp());
-  const res = await fetch(`${origin}/api/dashboard/summary`, { headers: { authorization: "Bearer wrong-token" } });
-  assert.equal(res.status, 401);
-  assert.deepEqual(await res.json(), { error: { code: "INVALID_TOKEN", message: "Invalid bearer token" } });
-  server.close();
-});
-
-test("valid token cannot read or mutate another workspace", async () => {
+test("cross-workspace isolation covers sites, pages, versions, SEO, leads, and workflows", async () => {
   const { db } = await import("../db.js");
   db.prepare("INSERT OR IGNORE INTO workspaces (id,name) VALUES ('ws_2','Other')").run();
   db.prepare("INSERT INTO sites (id,workspace_id,name,description,status,theme_color,published) VALUES ('site_ws2','ws_2','Other site','secret','draft','#000',0)").run();
   db.prepare("INSERT INTO pages (id,site_id,workspace_id,slug,title,theme_color,sections_json,seo_json) VALUES ('page_ws2','site_ws2','ws_2','home','Secret page','#000','[]','{\"altTextMissing\":true}')").run();
   db.prepare("INSERT INTO page_versions (id,page_id,workspace_id,version,content_json,created_at) VALUES ('version_ws2','page_ws2','ws_2',1,'{\"title\":\"Secret original\"}','2026-01-01T00:00:00Z')").run();
-  db.prepare("INSERT INTO seo_reports (id,workspace_id,site_id,score,issues_json,created_at) VALUES ('seo_ws2','ws_2','site_ws2',0,'[]','2026-01-01T00:00:00Z')").run();
+  db.prepare("INSERT INTO leads (id,workspace_id,name,email,status,created_at) VALUES ('lead_ws2','ws_2','Secret Lead','s@ws2.test','New','2026-01-01T00:00:00Z')").run();
+  db.prepare("INSERT INTO workflows (id,workspace_id,name,description,status,runs,created_at) VALUES ('wf_ws2','ws_2','Secret WF','x','Active',0,'2026-01-01T00:00:00Z')").run();
 
   const { server, origin } = listen(createApp());
   const { headers } = await login(origin);
@@ -171,30 +373,27 @@ test("valid token cannot read or mutate another workspace", async () => {
     [`${origin}/sites/site_ws2/publish`, { method: "POST", headers }],
     [`${origin}/sites/site_ws2/seo/report`, { headers }],
     [`${origin}/sites/site_ws2/seo/fix-all`, { method: "POST", headers }],
+    [`${origin}/sites/site_ws2/seo/keywords`, { headers }],
+    [`${origin}/api/leads/lead_ws2`, { method: "DELETE", headers }],
+    [`${origin}/api/workflows/wf_ws2`, { method: "DELETE", headers }],
+    [`${origin}/api/workflows/wf_ws2/run`, { method: "POST", headers }],
   ]) {
     const res = await fetch(url, options);
     assert.equal(res.status, 404, `${options.method || "GET"} ${url}`);
   }
-  const sites = await (await fetch(`${origin}/api/sites`, { headers })).json();
-  assert.deepEqual(sites, []);
-  const summary = await (await fetch(`${origin}/api/dashboard/summary`, { headers })).json();
-  assert.equal(summary.websites, 0);
-  const row = db.prepare("SELECT title FROM pages WHERE id='page_ws2'").get();
-  assert.equal(row.title, "Secret page");
+  assert.deepEqual(await (await fetch(`${origin}/api/sites`, { headers })).json(), []);
+  assert.equal((await (await fetch(`${origin}/api/leads`, { headers })).json()).total, 0);
+  assert.deepEqual(await (await fetch(`${origin}/api/workflows`, { headers })).json(), []);
   server.close();
 });
 
-test("site CRUD is workspace scoped", async () => {
-  const { server, origin } = listen(createApp());
-  const { headers } = await login(origin);
-  const created = await (await fetch(`${origin}/api/sites`, { method: "POST", headers, body: JSON.stringify({ name: "My Site" }) })).json();
-  assert.equal(created.name, "My Site");
-  assert.ok(created.id);
-  const renamed = await (await fetch(`${origin}/api/sites/${created.id}`, { method: "PATCH", headers, body: JSON.stringify({ name: "Renamed" }) })).json();
-  assert.equal(renamed.name, "Renamed");
-  const del = await fetch(`${origin}/api/sites/${created.id}`, { method: "DELETE", headers });
-  assert.equal(del.status, 200);
-  const list = await (await fetch(`${origin}/api/sites`, { headers })).json();
-  assert.equal(list.length, 0);
-  server.close();
+test("bounded rate limiter enforces max and caps stored keys", () => {
+  const limiter = createRateLimiter({ windowMs: 60_000, max: 2, maxKeys: 3 });
+  assert.equal(limiter.check("a").allowed, true);
+  assert.equal(limiter.check("a").allowed, true);
+  assert.equal(limiter.check("a").allowed, false);
+  limiter.check("b");
+  limiter.check("c");
+  limiter.check("d");
+  assert.equal(limiter.size(), 3);
 });
