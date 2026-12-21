@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, ExternalLink, LoaderCircle, Sparkles } from "lucide-react";
+import { ArrowRight, Check, ExternalLink, LoaderCircle, RotateCcw, Sparkles } from "lucide-react";
 import { api } from "../lib/api";
 
 const STEPS = [
@@ -15,8 +15,10 @@ const STEPS = [
 ];
 
 function Generate({ jobId, onOpenEditor, onViewSite, onDone }) {
-  const [job, setJob] = useState({ step: 0, totalSteps: 9, status: "running" });
+  const [job, setJob] = useState({ step: 0, totalSteps: 9, status: "running", errorMessage: null });
   const [error, setError] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const [pollEpoch, setPollEpoch] = useState(0);
   const onDoneRef = useRef(onDone);
 
   useEffect(() => { onDoneRef.current = onDone; }, [onDone]);
@@ -27,7 +29,6 @@ function Generate({ jobId, onOpenEditor, onViewSite, onDone }) {
     let timerId = null;
     const controller = new AbortController();
 
-    // Read-only polling: generation advances on the server worker even if the browser tab closes.
     const poll = async () => {
       try {
         const next = await api.getJob(jobId, { signal: controller.signal });
@@ -35,6 +36,10 @@ function Generate({ jobId, onOpenEditor, onViewSite, onDone }) {
         setJob(next);
         if (next.status === "done") {
           onDoneRef.current?.(next);
+          return;
+        }
+        if (next.status === "failed") {
+          setError(next.errorMessage || "Generation failed on the server.");
           return;
         }
         timerId = setTimeout(poll, 400);
@@ -51,7 +56,22 @@ function Generate({ jobId, onOpenEditor, onViewSite, onDone }) {
       controller.abort();
       if (timerId) clearTimeout(timerId);
     };
-  }, [jobId]);
+  }, [jobId, pollEpoch]);
+
+  const handleRetry = async () => {
+    if (!jobId) return;
+    setRetrying(true);
+    setError("");
+    try {
+      const next = await api.retryJob(jobId);
+      setJob(next);
+      setPollEpoch((n) => n + 1);
+    } catch (err) {
+      setError(err.message || "Could not retry generation");
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   return (
     <div className="generate-page">
@@ -70,7 +90,7 @@ function Generate({ jobId, onOpenEditor, onViewSite, onDone }) {
           <div className="seo-section-title">
             <div>
               <h2>Generation progress</h2>
-              <p>{job.step} of {job.totalSteps || 9} steps complete.</p>
+              <p>{job.step} of {job.totalSteps || 9} steps complete{job.status === "failed" ? " — failed." : "."}</p>
             </div>
             <LoaderCircle size={22} className={job.status === "done" ? "audit-done" : ""} aria-hidden="true" />
           </div>
@@ -87,6 +107,14 @@ function Generate({ jobId, onOpenEditor, onViewSite, onDone }) {
               );
             })}
           </div>
+        </section>
+      )}
+
+      {job.status === "failed" && (
+        <section className="editor-header-actions">
+          <button type="button" className="save-btn" disabled={retrying} onClick={handleRetry}>
+            <RotateCcw size={17} aria-hidden="true" /> {retrying ? "Retrying…" : "Retry generation"}
+          </button>
         </section>
       )}
 

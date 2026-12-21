@@ -386,7 +386,7 @@ function App() {
       case "Workflows":
         return <Workflows onRefresh={loadDashboard} />;
       case "SEO":
-        return <SEO key={selectedSiteId || "none"} siteId={selectedSiteId} onRefresh={loadDashboard} />;
+        return <SEO key={selectedSiteId || "none"} siteId={selectedSiteId} sitePublished={Boolean(selectedSite?.published)} onRefresh={loadDashboard} />;
       case "Leads":
         return <Leads onRefresh={loadDashboard} />;
       case "Settings":

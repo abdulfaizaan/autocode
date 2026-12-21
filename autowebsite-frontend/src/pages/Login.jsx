@@ -58,7 +58,9 @@ function Login({ onSuccess, message }) {
           required
         />
 
-        <label htmlFor="login-password">Password</label>
+        <label htmlFor="login-password">
+          Password{mode === "register" ? " (min 8 chars dev, 12+ prod)" : ""}
+        </label>
         <input
           id="login-password"
           type="password"

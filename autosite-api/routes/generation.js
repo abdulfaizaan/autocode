@@ -16,7 +16,6 @@ generationRouter.post("/", (req, res) => {
     pages: parsed.value.pages,
     addOns: parsed.value.addOns,
   });
-  // Opt-in server-side background execution unless client passes manualAdvance: true (useful for deterministic step tests).
   if (req.body?.manualAdvance !== true) {
     scheduleJobWorker(job.id, req.workspaceId);
   }
@@ -34,4 +33,11 @@ generationRouter.post("/:id/advance", (req, res) => {
   if (!job) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
   const next = store.advanceJob(job.id, req.workspaceId, buildGeneratedSite);
   res.json(next || job);
+});
+
+generationRouter.post("/:id/retry", (req, res) => {
+  const retried = store.retryJob(req.params.id, req.workspaceId);
+  if (!retried) return res.status(404).json(errorResponse("NOT_FOUND", ERRORS.NOT_FOUND));
+  if (retried.status !== "done") scheduleJobWorker(retried.id, req.workspaceId);
+  res.json(retried);
 });

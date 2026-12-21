@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 
-function SEO({ siteId, onRefresh = () => {} }) {
+function SEO({ siteId, sitePublished = false, onRefresh = () => {} }) {
   const [keywords, setKeywords] = useState([]);
   const [newKeyword, setNewKeyword] = useState("");
   const [showModal, setShowModal] = useState(false);
@@ -156,8 +156,8 @@ function SEO({ siteId, onRefresh = () => {} }) {
     { name: "Meta title is configured", status: !hasReport ? "unknown" : issue("titleMissing") ? "pending" : "done" },
     { name: "Meta description is configured", status: !hasReport ? "unknown" : issue("descriptionMissing") ? "pending" : "done" },
     { name: "Image alt text", status: !hasReport ? "unknown" : issue("altTextMissing") ? "pending" : "done" },
-    { name: "XML sitemap (/sitemap.xml)", status: siteId ? "done" : "unknown" },
-    { name: "Robots.txt (/robots.txt)", status: siteId ? "done" : "unknown" },
+    { name: "XML sitemap (/sitemap.xml)", status: !siteId ? "unknown" : sitePublished ? "done" : "pending" },
+    { name: "Robots.txt (/robots.txt)", status: !siteId ? "unknown" : sitePublished ? "done" : "pending" },
     { name: "Broken links check", status: "unknown" },
   ];
 

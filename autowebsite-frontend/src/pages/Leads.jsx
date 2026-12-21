@@ -26,7 +26,8 @@ function formatDate(iso) {
 
 function Leads({ onRefresh = () => {} }) {
   const [leads, setLeads] = useState([]);
-  const [total, setTotal] = useState(0);
+  const [workspaceTotal, setWorkspaceTotal] = useState(0);
+  const [counts, setCounts] = useState({ New: 0, Qualified: 0, Converted: 0 });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All");
   const [loading, setLoading] = useState(true);
@@ -39,7 +40,8 @@ function Leads({ onRefresh = () => {} }) {
     return api.getLeads({ search, status: filter }, { signal })
       .then((res) => {
         setLeads(Array.isArray(res?.items) ? res.items : []);
-        setTotal(Number(res?.total || 0));
+        setWorkspaceTotal(Number(res?.workspaceTotal ?? res?.total ?? 0));
+        if (res?.counts) setCounts(res.counts);
         setError("");
       })
       .catch((err) => {
@@ -116,10 +118,10 @@ function Leads({ onRefresh = () => {} }) {
   };
 
   const stats = [
-    { title: "Total Leads", value: total, icon: Users },
-    { title: "New Leads", value: leads.filter((l) => l.status === "New").length, icon: UserPlus },
-    { title: "Qualified Leads", value: leads.filter((l) => l.status === "Qualified").length, icon: UserCheck },
-    { title: "Converted Leads", value: leads.filter((l) => l.status === "Converted").length, icon: TrendingUp },
+    { title: "Total Leads", value: workspaceTotal, icon: Users },
+    { title: "New Leads", value: counts.New ?? 0, icon: UserPlus },
+    { title: "Qualified Leads", value: counts.Qualified ?? 0, icon: UserCheck },
+    { title: "Converted Leads", value: counts.Converted ?? 0, icon: TrendingUp },
   ];
 
   return (

@@ -23,8 +23,12 @@ const globalRateLimit = (req, res, next) => {
 };
 
 const MUTATIONS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REQUEST_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i;
 const SESSION_PRUNE_INTERVAL_MS = 15 * 60 * 1000;
+const noStore = (_req, res, next) => {
+  res.setHeader("cache-control", "no-store");
+  next();
+};
 
 export function createApp(appConfig = config) {
   const app = express();
@@ -95,16 +99,16 @@ export function createApp(appConfig = config) {
     });
   });
 
-  app.use("/auth", authRouter);
+  app.use("/auth", noStore, authRouter);
   app.use("/public", publicLeadsRouter);
-  app.use("/generation-jobs", requireAuth, generationRouter);
-  app.use("/api/dashboard", requireAuth, dashboardRouter);
-  app.use("/api/sites", requireAuth, sitesRouter);
-  app.use("/api/leads", requireAuth, leadsRouter);
-  app.use("/api/workflows", requireAuth, workflowsRouter);
-  app.use("/sites", requireAuth, pagesRouter);
-  app.use("/pages", requireAuth, pageVersionsRouter);
-  app.use("/sites", requireAuth, seoRouter);
+  app.use("/generation-jobs", noStore, requireAuth, generationRouter);
+  app.use("/api/dashboard", noStore, requireAuth, dashboardRouter);
+  app.use("/api/sites", noStore, requireAuth, sitesRouter);
+  app.use("/api/leads", noStore, requireAuth, leadsRouter);
+  app.use("/api/workflows", noStore, requireAuth, workflowsRouter);
+  app.use("/sites", noStore, requireAuth, pagesRouter);
+  app.use("/pages", noStore, requireAuth, pageVersionsRouter);
+  app.use("/sites", noStore, requireAuth, seoRouter);
   app.use("/published", publishedRouter);
 
   app.use((_req, res) => {

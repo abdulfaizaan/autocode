@@ -99,7 +99,13 @@ function Editor({ siteId, siteName = "", sitePublished = false, pageId, onRefres
   };
 
   const updateSection = (index, field, value) => {
-    setSections(sections.map((section, i) => (i === index ? { ...section, [field]: value } : section)));
+    setSections((prev) => prev.map((section, i) => (i === index ? { ...section, [field]: value } : section)));
+    const target = sections[index];
+    if (target?.type === "hero") {
+      if (field === "title") setTitle(value);
+      if (field === "body") setSubtitle(value);
+      if (field === "cta") setButtonText(value);
+    }
   };
 
   const removeSection = (index) => {

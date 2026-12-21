@@ -76,6 +76,7 @@ export const api = {
   createJob: (payload) => request("/generation-jobs", { method: "POST", body: JSON.stringify(payload) }),
   getJob: (id, options) => request(`/generation-jobs/${id}`, options),
   advanceJob: (id) => request(`/generation-jobs/${id}/advance`, { method: "POST" }),
+  retryJob: (id) => request(`/generation-jobs/${id}/retry`, { method: "POST" }),
   getSitePages: (siteId, options) => request(`/sites/${siteId}/pages`, options),
   savePage: (siteId, pageId, payload) => request(`/sites/${siteId}/pages/${pageId}`, { method: "PUT", body: JSON.stringify(payload) }),
   getVersions: (pageId, options) => request(`/pages/${pageId}/versions`, options),

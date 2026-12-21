@@ -152,9 +152,115 @@ test("failed login throttling does not lock out legitimate logins from another I
   const locked = await login(origin, { email: "owner@autosite.test", password: "wrong" }, { "x-forwarded-for": "10.0.0.1" });
   assert.equal(locked.status, 429);
 
+  // Subsequent attempt while blocked short-circuits fast without calling scrypt.
+  const t0 = Date.now();
+  const stillLocked = await login(origin, { email: "owner@autosite.test", password: "wrong" }, { "x-forwarded-for": "10.0.0.1" });
+  assert.equal(stillLocked.status, 429);
+  assert.ok(Date.now() - t0 < 25, "expected locked login to short-circuit before scrypt");
+
   // Legitimate owner from another IP still logs in cleanly!
   const ok = await login(origin, { email: "owner@autosite.test", password: "demo" }, { "x-forwarded-for": "10.0.0.2" });
   assert.equal(ok.status, 200);
+  server.close();
+});
+
+test("private API routes emit Cache-Control: no-store and accept 32-hex Nginx request IDs", async () => {
+  const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
+  const nginxReqId = "0123456789abcdef0123456789abcdef";
+  for (const url of [`${origin}/auth/me`, `${origin}/api/sites`, `${origin}/api/dashboard/summary`]) {
+    const res = await fetch(url, { headers: { ...headers, "x-request-id": nginxReqId } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store", url);
+    assert.equal(res.headers.get("x-request-id"), nginxReqId, url);
+  }
+  server.close();
+});
+
+test("export includes pageVersions and published contact page renders exactly one form with honeypot", async () => {
+  const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
+  const { siteId, pageId } = await createDoneSite(origin, headers, ["home", "contact"]);
+  await fetch(`${origin}/sites/${siteId}/pages/${pageId}`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ title: "Updated Home" }),
+  });
+  const exported = await (await fetch(`${origin}/auth/export`, { headers })).json();
+  assert.ok(Array.isArray(exported.pageVersions));
+  assert.ok(exported.pageVersions.length >= 1);
+
+  await fetch(`${origin}/sites/${siteId}/publish`, { method: "POST", headers });
+  const contactHtml = await (await fetch(`${origin}/published/${siteId}/contact`)).text();
+  const formMatches = contactHtml.match(/<form\b/gi) || [];
+  assert.equal(formMatches.length, 1, "contact page must render exactly one form");
+  assert.match(contactHtml, /name="website"/);
+
+  // Bot filling honeypot is silently accepted without inserting a lead.
+  const botRes = await fetch(`${origin}/public/sites/${siteId}/leads`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Bot", email: "bot@spam.test", website: "http://spam.example" }),
+  });
+  assert.equal(botRes.status, 201);
+  const leadsAfterBot = await (await fetch(`${origin}/api/leads`, { headers })).json();
+  assert.equal(leadsAfterBot.total, 0);
+
+  // HTML form validation error returns HTML 400.
+  const badForm = await fetch(`${origin}/public/sites/${siteId}/leads`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "text/html" },
+    body: "name=&email=bad",
+  });
+  assert.equal(badForm.status, 400);
+  assert.match(badForm.headers.get("content-type"), /text\/html/);
+  server.close();
+});
+
+test("leads status counts remain workspace-wide when filtered, and failed jobs can retry", async () => {
+  const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
+  await fetch(`${origin}/api/leads`, { method: "POST", headers, body: JSON.stringify({ name: "New One", email: "n@test.com" }) });
+  const convRes = await (await fetch(`${origin}/api/leads`, { method: "POST", headers, body: JSON.stringify({ name: "Conv One", email: "c@test.com" }) })).json();
+  await fetch(`${origin}/api/leads/${convRes.id}`, { method: "PATCH", headers, body: JSON.stringify({ status: "Converted" }) });
+
+  const filtered = await (await fetch(`${origin}/api/leads?status=Converted`, { headers })).json();
+  assert.equal(filtered.items.length, 1);
+  assert.equal(filtered.workspaceTotal, 2);
+  assert.equal(filtered.counts.New, 1);
+  assert.equal(filtered.counts.Converted, 1);
+
+  // Fail + retry job endpoint.
+  const { store } = await import("../store.js");
+  const created = await (await fetch(`${origin}/generation-jobs`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ prompt: "Retry site", pages: ["home"], manualAdvance: true }),
+  })).json();
+  const failed = store.failJob(created.id, "ws_1", "Simulated error");
+  assert.equal(failed.status, "failed");
+  const retried = await (await fetch(`${origin}/generation-jobs/${created.id}/retry`, { method: "POST", headers })).json();
+  assert.equal(retried.status, "running");
+  assert.equal(retried.errorMessage, null);
+  server.close();
+});
+
+test("background generation worker auto-completes without manual advance calls", async () => {
+  const { server, origin } = listen(createApp());
+  const { headers } = await login(origin);
+  const created = await (await fetch(`${origin}/generation-jobs`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ prompt: "Auto worker site", pages: ["home"] }),
+  })).json();
+  let job = created;
+  const deadline = Date.now() + 8000;
+  while (job.status !== "done" && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+    job = await (await fetch(`${origin}/generation-jobs/${created.id}`, { headers })).json();
+  }
+  assert.equal(job.status, "done");
+  assert.ok(job.siteId);
   server.close();
 });
 
@@ -387,11 +493,16 @@ test("cross-workspace isolation covers sites, pages, versions, SEO, leads, and w
   server.close();
 });
 
-test("bounded rate limiter enforces max and caps stored keys", () => {
+test("bounded rate limiter enforces max, isBlocked peek, resetKey, and caps stored keys", () => {
   const limiter = createRateLimiter({ windowMs: 60_000, max: 2, maxKeys: 3 });
+  assert.equal(limiter.isBlocked("a").blocked, false);
   assert.equal(limiter.check("a").allowed, true);
+  assert.equal(limiter.isBlocked("a").blocked, false);
   assert.equal(limiter.check("a").allowed, true);
+  assert.equal(limiter.isBlocked("a").blocked, true);
   assert.equal(limiter.check("a").allowed, false);
+  limiter.resetKey("a");
+  assert.equal(limiter.isBlocked("a").blocked, false);
   limiter.check("b");
   limiter.check("c");
   limiter.check("d");

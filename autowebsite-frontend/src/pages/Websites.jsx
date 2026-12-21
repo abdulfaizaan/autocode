@@ -49,7 +49,6 @@ function Websites({ websites = [], onRefresh = () => {}, onOpen = () => {} }) {
     if (current.type === "create") {
       run("create", async () => {
         const site = await api.createSite({ name: trimmed });
-        await onRefresh();
         onOpen(site);
       });
     } else if (current.type === "rename" && current.site && trimmed !== current.site.name) {
